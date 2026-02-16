@@ -1,0 +1,43 @@
+# Flutter-related
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+/build/
+
+# Symbolication logging
+universal_logs/
+
+# Android-related
+.gradle/
+captures/
+gradlew
+gradlew.bat
+local.properties
+GeneratedPluginRegistrant.java
+
+# iOS/macOS-related
+/ios/.generated/
+/ios/Flutter/App.framework
+/ios/Flutter/Flutter.framework
+/ios/Flutter/Generated.xcconfig
+/ios/Flutter/flutter_export_environment.sh
+/macos/Flutter/ephemeral/
+/macos/Flutter/GeneratedPluginRegistrant.swift
+
+# Web-related
+lib/generated_plugin_registrant.dart
+
+# IDE-related
+.idea/
+.vscode/
+*.iml
+*.iws
+*.swp
+*.swo
+
+# Misc
+.DS_Store
+.history
