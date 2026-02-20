@@ -100,11 +100,11 @@ class FeedProvider with ChangeNotifier {
     return _bookmarks.any((item) => item.link == link);
   }
 
-  Future<void> loadSources() async {
+  Future<void> loadSources({bool refreshFeeds = true}) async {
     _sources = await _dbHelper.getSources();
     _sources.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     notifyListeners();
-    if (_sources.isNotEmpty) {
+    if (refreshFeeds && _sources.isNotEmpty) {
       await fetchFeeds();
     }
   }
@@ -435,6 +435,16 @@ class FeedProvider with ChangeNotifier {
     }
     await _dbHelper.deleteSource(id);
     await loadSources();
+  }
+
+  Future<void> deleteSourcesBatch(List<int> ids) async {
+    for (var id in ids) {
+      if (_soloSourceId == id) {
+        _soloSourceId = null;
+      }
+    }
+    await _dbHelper.deleteSourcesBatch(ids);
+    await loadSources(refreshFeeds: true);
   }
 
   Future<void> toggleSource(FeedSource source) async {

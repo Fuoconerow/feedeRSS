@@ -280,9 +280,7 @@ class _SourceDrawerState extends State<SourceDrawer> {
           ElevatedButton(
             onPressed: () async {
               final provider = context.read<FeedProvider>();
-              for (var id in _selectedIds) {
-                await provider.deleteSource(id);
-              }
+              await provider.deleteSourcesBatch(_selectedIds.toList());
               if (mounted) {
                 Navigator.pop(context);
                 _toggleSelectionMode();

@@ -112,6 +112,21 @@ class DatabaseHelper {
     );
   }
 
+  Future<void> deleteSourcesBatch(List<int> ids) async {
+    Database db = await database;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (var id in ids) {
+        batch.delete(
+          'sources',
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
   Future<void> updateSourcesBatch(List<FeedSource> sources) async {
     Database db = await database;
     await db.transaction((txn) async {
