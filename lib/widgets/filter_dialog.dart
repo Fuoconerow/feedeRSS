@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../providers/feed_provider.dart';
+import '../providers/settings_provider.dart';
+import '../helpers/category_constants.dart';
 
 class FilterDialog extends StatefulWidget {
   const FilterDialog({super.key});
@@ -20,7 +22,9 @@ class _FilterDialogState extends State<FilterDialog> {
   void initState() {
     super.initState();
     final provider = context.read<FeedProvider>();
-    _selectedCategory = provider.filterCategory;
+    _selectedCategory = provider.filterCategories?.isNotEmpty == true 
+        ? provider.filterCategories!.first 
+        : null;
     _selectedLanguage = provider.filterLanguage;
     _startDate = provider.filterStartDate;
     _endDate = provider.filterEndDate;
@@ -32,8 +36,7 @@ class _FilterDialogState extends State<FilterDialog> {
     
     // Get unique categories and languages from active sources
     final categories = provider.sources
-        .where((s) => s.category != null)
-        .map((s) => s.category!)
+        .expand((s) => s.categories)
         .toSet()
         .toList();
     
@@ -42,6 +45,9 @@ class _FilterDialogState extends State<FilterDialog> {
         .map((s) => s.language!)
         .toSet()
         .toList();
+
+    final settings = context.watch<SettingsProvider>();
+    final customCats = settings.customCategories;
 
     return AlertDialog(
       backgroundColor: Colors.grey[900],
@@ -60,7 +66,7 @@ class _FilterDialogState extends State<FilterDialog> {
               style: const TextStyle(color: Colors.white),
               items: [
                 const DropdownMenuItem<String>(value: null, child: Text('Tutte')),
-                ...categories.map((c) => DropdownMenuItem(value: c, child: Text(c))),
+                ...categories.map((c) => DropdownMenuItem(value: c, child: Text(CategoryConstants.getCategoryName(c, customCategories: customCats)))),
               ],
               onChanged: (val) => setState(() => _selectedCategory = val),
             ),
@@ -129,7 +135,7 @@ class _FilterDialogState extends State<FilterDialog> {
         ElevatedButton(
           onPressed: () {
             provider.setFilters(
-              category: _selectedCategory,
+              categories: _selectedCategory != null ? [_selectedCategory!] : null,
               language: _selectedLanguage,
               startDate: _startDate,
               endDate: _endDate,

@@ -6,6 +6,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/feed_provider.dart';
+import '../widgets/group_editor_dialog.dart';
+import 'bookmarks_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -13,15 +15,7 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final settings = Provider.of<SettingsProvider>(context);
-    final feedProvider = Provider.of<FeedProvider>(context, listen: false);
-
-    final languages = {
-      'it': 'Italiano',
-      'en': 'English',
-      'fr': 'Français',
-      'de': 'Deutsch',
-      'es': 'Español',
-    };
+    final feedProvider = Provider.of<FeedProvider>(context);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -30,105 +24,418 @@ class SettingsScreen extends StatelessWidget {
         backgroundColor: Colors.black,
       ),
       body: ListView(
+        padding: const EdgeInsets.all(16),
         children: [
-          const ListTile(
-            title: Text(
-              'Traduzione',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          // 1. Language Dropdown
+          const Text(
+            'Lingua Applicazione',
+            style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: Colors.grey[900],
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.grey[800]!),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: settings.defaultLanguage,
+                isExpanded: true,
+                dropdownColor: Colors.grey[900],
+                style: const TextStyle(color: Colors.white),
+                icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white),
+                items: SettingsProvider.supportedLanguages.entries.map((e) {
+                  return DropdownMenuItem(
+                    value: e.key,
+                    child: Text(e.value),
+                  );
+                }).toList(),
+                onChanged: (val) {
+                  if (val != null) settings.setDefaultLanguage(val);
+                },
+              ),
             ),
           ),
-          ...languages.entries.map((entry) {
-            return RadioListTile<String>(
-              title: Text(entry.value, style: const TextStyle(color: Colors.white)),
-              value: entry.key,
-              groupValue: settings.defaultLanguage,
-              onChanged: (value) {
-                if (value != null) {
-                  settings.setDefaultLanguage(value);
-                }
-              },
-              activeColor: Colors.white,
-            );
-          }).toList(),
-          const Divider(color: Colors.grey),
-          const ListTile(
-            title: Text(
-              'Esportazione Fonti',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.download, color: Colors.white),
-            title: const Text('Esporta Fonti (CSV)', style: TextStyle(color: Colors.white)),
-            onTap: () async {
-              final csv = feedProvider.generateCsv();
-              final tempDir = await getTemporaryDirectory();
-              final file = File('${tempDir.path}/fonti_feed.csv');
-              await file.writeAsString(csv);
-              
-              await Share.shareXFiles([XFile(file.path)], text: 'Le mie fonti FeedRSS');
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.upload, color: Colors.white),
-            title: const Text('Importa Fonti (CSV)', style: TextStyle(color: Colors.white)),
-            onTap: () async {
-              FilePickerResult? result = await FilePicker.platform.pickFiles(
-                type: FileType.custom,
-                allowedExtensions: ['csv'],
-              );
+          
+          const SizedBox(height: 24),
 
-              if (result != null) {
-                final file = File(result.files.single.path!);
-                final content = await file.readAsString();
-                
-                if (context.mounted) {
-                  _showImportConflictDialog(context, content, feedProvider);
-                }
-              }
-            },
+          // 2. Actions Row
+          const Text(
+            'Gestione Fonti RSS',
+            style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _buildActionButton(
+                  context,
+                  Icons.download,
+                  'Esporta',
+                  () => _exportFeeds(context, feedProvider),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildActionButton(
+                  context,
+                  Icons.upload,
+                  'Importa',
+                  () => _importFeeds(context, feedProvider),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildActionButton(
+                  context,
+                  Icons.cloud_download,
+                  'Default',
+                  () => _loadDefaultFeeds(context, feedProvider),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 24),
+
+          // 3. Custom Categories
+          const Text(
+            'Categorie Personalizzate',
+            style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.grey[900],
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (settings.customCategories.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Nessuna categoria personalizzata.',
+                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: settings.customCategories.entries.map((cat) {
+                      final usageCount = feedProvider.getCategoryUsageCount(cat.key);
+                      return Chip(
+                        label: Text('${cat.value} ($usageCount)', style: const TextStyle(fontSize: 12, color: Colors.white)),
+                        backgroundColor: Colors.blue.withOpacity(0.3),
+                        onDeleted: () => _confirmDeleteCategory(context, settings, cat.key, cat.value, usageCount),
+                        deleteIconColor: Colors.redAccent,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                      );
+                    }).toList(),
+                  ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () => _showAddCategoryDialog(context, settings),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Aggiungi Categoria'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.blue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          // 4. Saved Articles
+          const Text(
+            'Notizie Salvate',
+            style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.grey[900],
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.bookmarks, color: Colors.blue),
+              title: const Text('Leggi Segnalibri', style: TextStyle(color: Colors.white)),
+              subtitle: Text(
+                '${feedProvider.bookmarks.length} notizie salvate',
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const BookmarksScreen()),
+                );
+              },
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          // 5. Groups Configuration
+          const Text(
+            'Raggruppamenti Home',
+            style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+          const Text(
+            'Configura i 7 gruppi rapidi visualizzati nella Home.',
+            style: TextStyle(color: Colors.grey, fontSize: 11),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+               color: Colors.grey[900],
+               borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              children: settings.feedGroups.map((group) {
+                 return Column(
+                   children: [
+                     ListTile(
+                       leading: Icon(group.icon, color: Colors.blue),
+                       title: Text(group.name, style: const TextStyle(color: Colors.white)),
+                       subtitle: Text(
+                         '${group.categories.length} categorie incluse',
+                         style: const TextStyle(color: Colors.grey, fontSize: 12),
+                       ),
+                       trailing: const Icon(Icons.edit, color: Colors.grey, size: 20),
+                       onTap: () {
+                         showDialog(
+                           context: context,
+                           builder: (ctx) => GroupEditorDialog(
+                             group: group,
+                             onSave: (updatedGroup) {
+                               settings.updateFeedGroup(updatedGroup);
+                             },
+                           ),
+                         );
+                       },
+                     ),
+                     if (group != settings.feedGroups.last)
+                       Divider(height: 1, color: Colors.grey[800]!),
+                   ],
+                 );
+              }).toList(),
+            ),
           ),
         ],
       ),
     );
   }
 
-  void _showImportConflictDialog(BuildContext context, String content, FeedProvider provider) {
+  void _showAddCategoryDialog(BuildContext context, SettingsProvider settings) {
+    final controller = TextEditingController();
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (ctx) => AlertDialog(
         backgroundColor: Colors.grey[900],
-        title: const Text('Risoluzione Conflitti'),
-        content: const Text(
-          'Sono stati trovati URL già esistenti. Come vuoi procedere per i duplicati?',
-          style: TextStyle(color: Colors.white70),
+        title: const Text('Nuova Categoria'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            hintText: 'Nome categoria (es. Architettura)',
+            hintStyle: TextStyle(color: Colors.grey),
+          ),
         ),
         actions: [
           TextButton(
-            onPressed: () {
-              provider.importCsv(content, replaceDuplicates: false);
-              Navigator.pop(context);
-              _showCompletionSnackBar(context, 'Importazione completata (duplicati ignorati)');
-            },
-            child: const Text('Ignora Duplicati', style: TextStyle(color: Colors.white)),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Annulla'),
           ),
           ElevatedButton(
             onPressed: () {
-              provider.importCsv(content, replaceDuplicates: true);
-              Navigator.pop(context);
-              _showCompletionSnackBar(context, 'Importazione completata (duplicati sostituiti)');
+              final name = controller.text.trim();
+              if (name.isNotEmpty) {
+                settings.addCustomCategory(name);
+                Navigator.pop(ctx);
+              }
             },
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
-            child: const Text('Sostituisci Esistenti'),
+            child: const Text('Aggiungi'),
           ),
         ],
       ),
     );
   }
 
-  void _showCompletionSnackBar(BuildContext context, String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
+  void _confirmDeleteCategory(BuildContext context, SettingsProvider settings, String id, String name, int usageCount) {
+    if (usageCount > 0) {
+      final feedProvider = Provider.of<FeedProvider>(context, listen: false);
+      final sourcesUsingCat = feedProvider.getSourcesByCategory(id);
+      
+      // Get names of up to 3 sources
+      final displayNames = sourcesUsingCat.take(3).map((s) => '• ${s.name}').toList();
+      String sourcesListText = displayNames.join('\n');
+      if (sourcesUsingCat.length > 3) {
+        sourcesListText += '\n...';
+      }
+
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.grey[900],
+          title: const Row(
+            children: [
+              Icon(Icons.warning_amber, color: Colors.orange),
+              SizedBox(width: 8),
+              Text('Eliminazione Protetta'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('La categoria "$name" è utilizzata da $usageCount fonti RSS:'),
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.only(left: 8.0),
+                child: Text(
+                  sourcesListText,
+                  style: const TextStyle(height: 1.5),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text('Per eliminarla, devi prima rimuoverla da queste fonti.'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Ho capito'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.grey[900],
+        title: const Text('Elimina Categoria'),
+        content: Text('Sicuro di voler eliminare "$name"? Verrà rimossa anche dai raggruppamenti Home.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Annulla'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              settings.removeCustomCategory(id);
+              Navigator.pop(ctx);
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            child: const Text('Elimina'),
+          ),
+        ],
+      ),
     );
+  }
+
+  Widget _buildActionButton(BuildContext context, IconData icon, String label, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.grey[900],
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.grey[800]!),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, color: Colors.white, size: 24),
+            const SizedBox(height: 4),
+            Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportFeeds(BuildContext context, FeedProvider provider) async {
+      final csv = provider.generateCsv();
+      if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+        String? outputFile = await FilePicker.platform.saveFile(
+          dialogTitle: 'Salva fonti come...',
+          fileName: 'fonti_feed.csv',
+          type: FileType.custom,
+          allowedExtensions: ['csv'],
+        );
+        if (outputFile != null) {
+          final file = File(outputFile);
+          await file.writeAsString(csv);
+          if (context.mounted) _showSnack(context, 'File salvato!');
+        }
+      } else {
+        final tempDir = await getTemporaryDirectory();
+        final file = File('${tempDir.path}/fonti_feed.csv');
+        await file.writeAsString(csv);
+        await Share.shareXFiles([XFile(file.path)], text: 'Le mie fonti FeedRSS');
+      }
+  }
+
+  Future<void> _importFeeds(BuildContext context, FeedProvider provider) async {
+      FilePickerResult? result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv'],
+      );
+      if (result != null) {
+        final file = File(result.files.single.path!);
+        final content = await file.readAsString();
+        if (context.mounted) {
+           // We can reuse the conflict dialog logic or just import for now
+           await provider.importCsv(content, replaceDuplicates: false);
+           _showSnack(context, 'Importazione completata.');
+        }
+      }
+  }
+
+  void _loadDefaultFeeds(BuildContext context, FeedProvider provider) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.grey[900],
+          title: const Text('Carica Default'),
+          content: const Text('Caricare le fonti predefinite?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Annulla'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                provider.loadDefaultFeeds('https://pastebin.com/raw/S6fRZxXq');
+                Navigator.pop(ctx);
+                _showSnack(context, 'Caricamento avviato...');
+              },
+              child: const Text('Carica'),
+            ),
+          ],
+        ),
+      );
+  }
+
+  void _showSnack(BuildContext context, String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 }

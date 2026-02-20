@@ -4,8 +4,9 @@ class FeedSource {
   final String url;
   final bool isEnabled;
   final String? language;
-  final String? category;
+  final List<String> categories;
   final bool isFavorite;
+  final String? iconUrl;
 
   FeedSource({
     this.id,
@@ -13,9 +14,23 @@ class FeedSource {
     required this.url,
     this.isEnabled = true,
     this.language,
-    this.category,
+    this.categories = const ['MISC'],
     this.isFavorite = false,
+    this.iconUrl,
   });
+
+  String get domain {
+    try {
+      final uri = Uri.parse(url);
+      String host = uri.host.toLowerCase();
+      if (host.startsWith('www.')) {
+        host = host.substring(4);
+      }
+      return host;
+    } catch (_) {
+      return 'altro';
+    }
+  }
 
   Map<String, dynamic> toMap() {
     return {
@@ -24,20 +39,25 @@ class FeedSource {
       'url': url,
       'isEnabled': isEnabled ? 1 : 0,
       'language': language,
-      'category': category,
+      'category': categories.join(','), // Stored as comma-separated string
       'isFavorite': isFavorite ? 1 : 0,
+      'iconUrl': iconUrl,
     };
   }
 
   factory FeedSource.fromMap(Map<String, dynamic> map) {
+    final catString = map['category'] as String?;
     return FeedSource(
       id: map['id'],
       name: map['name'],
       url: map['url'],
       isEnabled: map['isEnabled'] == 1,
       language: map['language'],
-      category: map['category'],
+      categories: (catString == null || catString.isEmpty)
+          ? ['MISC']
+          : catString.split(','),
       isFavorite: map['isFavorite'] == 1,
+      iconUrl: map['iconUrl'],
     );
   }
 
@@ -47,8 +67,9 @@ class FeedSource {
     String? url,
     bool? isEnabled,
     String? language,
-    String? category,
+    List<String>? categories,
     bool? isFavorite,
+    String? iconUrl,
   }) {
     return FeedSource(
       id: id ?? this.id,
@@ -56,8 +77,9 @@ class FeedSource {
       url: url ?? this.url,
       isEnabled: isEnabled ?? this.isEnabled,
       language: language ?? this.language,
-      category: category ?? this.category,
+      categories: categories ?? this.categories,
       isFavorite: isFavorite ?? this.isFavorite,
+      iconUrl: iconUrl ?? this.iconUrl,
     );
   }
 }

@@ -8,6 +8,31 @@ import 'package:xml/xml.dart';
 import '../models/feed_source.dart';
 import '../models/feed_item.dart';
 import '../helpers/database_helper.dart';
+import '../helpers/category_constants.dart';
+
+class ImportResult {
+  final int success;
+  final int failed;
+  final int total;
+  
+  ImportResult({required this.success, required this.failed, required this.total});
+}
+
+enum AddSourceStatus {
+  success,
+  duplicate,
+  invalidUrl,
+  networkError,
+  unsupportedFormat,
+  unknownError
+}
+
+class AddSourceResult {
+  final AddSourceStatus status;
+  final String? message;
+  
+  AddSourceResult(this.status, {this.message});
+}
 
 class FeedProvider with ChangeNotifier {
   List<FeedSource> _sources = [];
@@ -16,7 +41,7 @@ class FeedProvider with ChangeNotifier {
   bool _isLoading = false;
 
   // Filter criteria
-  String? _filterCategory;
+  List<String>? _filterCategories;
   String? _filterLanguage;
   DateTime? _filterStartDate;
   DateTime? _filterEndDate;
@@ -27,52 +52,115 @@ class FeedProvider with ChangeNotifier {
   List<FeedItem> get items => _filteredItems; // Return filtered items
   bool get isLoading => _isLoading;
 
-  String? get filterCategory => _filterCategory;
+  List<String>? get filterCategories => _filterCategories;
   String? get filterLanguage => _filterLanguage;
   DateTime? get filterStartDate => _filterStartDate;
   DateTime? get filterEndDate => _filterEndDate;
   bool get filterOnlyFavorites => _filterOnlyFavorites;
   int? get soloSourceId => _soloSourceId;
 
+  int getCategoryUsageCount(String categoryId) {
+    return _sources.where((s) => s.categories.contains(categoryId)).length;
+  }
+
+  List<FeedSource> getSourcesByCategory(String categoryId) {
+    return _sources.where((s) => s.categories.contains(categoryId)).toList();
+  }
+
+  List<FeedItem> _bookmarks = [];
+  List<FeedItem> get bookmarks => _bookmarks;
+
   final DatabaseHelper _dbHelper = DatabaseHelper();
+
+  FeedProvider() {
+    _init();
+  }
+
+  Future<void> _init() async {
+    await loadSources();
+    await loadBookmarks();
+  }
+
+  Future<void> loadBookmarks() async {
+    _bookmarks = await _dbHelper.getBookmarks();
+    notifyListeners();
+  }
+
+  Future<void> toggleBookmark(FeedItem item) async {
+    final exists = isBookmarked(item.link);
+    if (exists) {
+      await _dbHelper.deleteBookmark(item.link);
+    } else {
+      await _dbHelper.insertBookmark(item);
+    }
+    await loadBookmarks();
+  }
+
+  bool isBookmarked(String link) {
+    return _bookmarks.any((item) => item.link == link);
+  }
 
   Future<void> loadSources() async {
     _sources = await _dbHelper.getSources();
-    
-    // Check for default feeds on first run (empty DB)
-    if (_sources.isEmpty) {
-      try {
-        final csvData = await rootBundle.loadString('assets/default_feeds.csv');
-        await importCsv(csvData, replaceDuplicates: false);
-        _sources = await _dbHelper.getSources();
-      } catch (e) {
-        debugPrint('No default feeds found or error loading them: $e');
-      }
-    }
-
     _sources.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     notifyListeners();
-    await fetchFeeds();
+    if (_sources.isNotEmpty) {
+      await fetchFeeds();
+    }
+  }
+
+  Future<bool> loadDefaultFeeds(String csvUrl) async {
+    try {
+      final response = await http.get(Uri.parse(csvUrl));
+      if (response.statusCode == 200) {
+        final content = utf8.decode(response.bodyBytes);
+        await importCsv(content, replaceDuplicates: false);
+        return true;
+      }
+    } catch (e) {
+      debugPrint('Error loading default feeds: $e');
+    }
+    return false;
+  }
+
+  Future<void> updateSourcesBatch(List<FeedSource> sources) async {
+    await _dbHelper.updateSourcesBatch(sources);
+    await loadSources();
   }
 
   void setFilters({
-    String? category,
+    List<String>? categories,
     String? language,
     DateTime? startDate,
     DateTime? endDate,
     bool? onlyFavorites,
   }) {
-    if (category != null) _filterCategory = category;
+    if (categories != null) {
+      _filterCategories = categories;
+      _filterOnlyFavorites = false;
+    }
     if (language != null) _filterLanguage = language;
     _filterStartDate = startDate;
     _filterEndDate = endDate;
-    if (onlyFavorites != null) _filterOnlyFavorites = onlyFavorites;
+    if (onlyFavorites != null) {
+      _filterOnlyFavorites = onlyFavorites;
+      if (_filterOnlyFavorites) _filterCategories = null;
+    }
+    _applyFilters();
+    notifyListeners();
+  }
+
+  void clearCategoryFilter() {
+    _filterCategories = null;
     _applyFilters();
     notifyListeners();
   }
 
   void toggleOnlyFavorites() {
     _filterOnlyFavorites = !_filterOnlyFavorites;
+    if (_filterOnlyFavorites) {
+      _filterCategories = null;
+    }
     _applyFilters();
     notifyListeners();
   }
@@ -88,7 +176,7 @@ class FeedProvider with ChangeNotifier {
   }
 
   void clearFilters() {
-    _filterCategory = null;
+    _filterCategories = null;
     _filterLanguage = null;
     _filterStartDate = null;
     _filterEndDate = null;
@@ -98,46 +186,73 @@ class FeedProvider with ChangeNotifier {
   }
 
   void _applyFilters() {
-    _filteredItems = _items.where((item) {
+    final uniqueItems = <String, FeedItem>{};
+
+    for (var item in _items) {
+      final key = '${item.link}_${item.title}';
+      if (uniqueItems.containsKey(key)) continue;
+
       final source = _sources.firstWhereOrNull((s) => s.name == item.sourceName);
 
-      // 0. Solo Mode Priority
       if (_soloSourceId != null) {
-        if (source == null || source.id != _soloSourceId) return false;
+        if (source == null || source.id != _soloSourceId) continue;
       }
 
-      // 1. Favorites Filter
       if (_filterOnlyFavorites) {
-        if (source == null || !source.isFavorite) return false;
+        if (source == null || !source.isFavorite) continue;
       }
 
-      // 2. Language Filter
       if (_filterLanguage != null && _filterLanguage!.isNotEmpty) {
-        if (source == null || source.language != _filterLanguage) return false;
+        if (source == null || source.language != _filterLanguage) continue;
       }
 
-      // 3. Category Filter
-      if (_filterCategory != null && _filterCategory!.isNotEmpty) {
-        if (source == null || source.category != _filterCategory) return false;
+      // Updated Category Logic (OR logic with hierarchy)
+      if (_filterCategories != null) {
+        if (_filterCategories!.isEmpty) {
+          // If filter list is active but empty (e.g. empty Group), show nothing.
+          continue;
+        }
+
+        if (source == null) continue;
+        
+        // Flat Category Logic: direct match
+        bool match = false;
+        for (var sourceCat in source.categories) {
+          if (_filterCategories!.contains(sourceCat)) {
+            match = true;
+            break;
+          }
+        }
+
+        if (!match) continue;
       }
 
-      // 4. Date Range Filter
       if (_filterStartDate != null) {
-        if (item.pubDate.isBefore(_filterStartDate!)) return false;
+        if (item.pubDate.isBefore(_filterStartDate!)) continue;
       }
       if (_filterEndDate != null) {
-        // End date should include the whole day
         final end = _filterEndDate!.add(const Duration(days: 1));
-        if (item.pubDate.isAfter(end)) return false;
+        if (item.pubDate.isAfter(end)) continue;
       }
-
-      return true;
-    }).toList();
+      
+      uniqueItems[key] = item;
+    }
+    
+    _filteredItems = uniqueItems.values.toList();
+    _filteredItems.sort((a, b) => b.pubDate.compareTo(a.pubDate));
   }
 
-  Future<bool> addSource(String name, String url, {String? category}) async {
+  Future<AddSourceResult> addSource(String name, String url, {List<String>? categories}) async {
+    final result = await _addSourceInternal(name, url, categories: categories);
+    if (result.status == AddSourceStatus.success) {
+      await loadSources();
+    }
+    return result;
+  }
+
+  Future<AddSourceResult> _addSourceInternal(String name, String url, {List<String>? categories}) async {
     String inputUrl = url.trim();
-    if (inputUrl.isEmpty) return false;
+    if (inputUrl.isEmpty) return AddSourceResult(AddSourceStatus.invalidUrl);
 
     List<String> variants = [];
     if (!inputUrl.startsWith('http://') && !inputUrl.startsWith('https://')) {
@@ -149,69 +264,164 @@ class FeedProvider with ChangeNotifier {
       variants.add(inputUrl);
     }
 
+    dynamic lastError;
+
     for (String variant in variants) {
-      // Prevent duplicates for each variant
       final cleanUrl = variant.toLowerCase();
       if (_sources.any((s) => s.url.trim().toLowerCase() == cleanUrl)) {
-        debugPrint('Source already exists: $variant');
-        return true; // Consider success if already exists
+        return AddSourceResult(AddSourceStatus.duplicate); 
       }
 
-      // Attempt to auto-detect name/meta
       String finalName = name;
       String? finalLang;
-      String? finalCategory = category;
+      List<String> detectedCategories = [];
+      if (categories != null && categories.isNotEmpty) {
+        detectedCategories.addAll(categories);
+      }
 
       try {
-        final response = await http.get(Uri.parse(variant), headers: {
-          'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-        }).timeout(const Duration(seconds: 5));
+        final uri = Uri.parse(variant);
+        if (!uri.hasAbsolutePath) {
+          lastError = 'URL non valido';
+          continue;
+        }
+
+        final response = await http.get(uri, headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+        }).timeout(const Duration(seconds: 10));
 
         if (response.statusCode == 200) {
           final body = utf8.decode(response.bodyBytes, allowMalformed: true);
           bool isValid = false;
+          String? iconUrl;
+          
           try {
             var rss = RssFeed.parse(body);
             if (name.isEmpty) finalName = rss.title ?? variant;
             finalLang = rss.language;
-            if (finalCategory == null && rss.categories.isNotEmpty) {
-              finalCategory = rss.categories.first.value;
+            if (detectedCategories.isEmpty && rss.categories.isNotEmpty) {
+              detectedCategories = rss.categories
+                  .map((c) => c.value)
+                  .where((v) => v != null && v.isNotEmpty)
+                  .cast<String>()
+                  .toList();
             }
+            iconUrl = rss.image?.url;
             isValid = true;
           } catch (_) {
             try {
               var atom = AtomFeed.parse(body);
               if (name.isEmpty) finalName = atom.title ?? variant;
+              iconUrl = atom.icon ?? atom.logo;
               isValid = true;
             } catch (_) {}
           }
 
           if (isValid) {
-            // Language Normalization (it-it -> it, en-US -> en)
             if (finalLang != null && finalLang.contains('-')) {
               finalLang = finalLang.split('-').first.toLowerCase();
             } else if (finalLang != null) {
               finalLang = finalLang.toLowerCase();
             }
 
+            if (iconUrl == null) {
+              iconUrl = '${uri.scheme}://${uri.host}/favicon.ico';
+            }
+
+            if (finalLang == null || finalLang.isEmpty) {
+              final host = uri.host.toLowerCase();
+              if (host.endsWith('.it')) finalLang = 'it';
+              else if (host.endsWith('.fr')) finalLang = 'fr';
+              else if (host.endsWith('.es')) finalLang = 'es';
+              else if (host.endsWith('.de')) finalLang = 'de';
+              else if (host.endsWith('.uk') || host.endsWith('.us')) finalLang = 'en';
+            }
+
             final source = FeedSource(
               name: finalName.isEmpty ? variant : finalName,
               url: variant,
               language: finalLang,
-              category: finalCategory ?? 'MISC',
+              categories: detectedCategories.isNotEmpty ? detectedCategories : ['MISC'],
+              iconUrl: iconUrl,
             );
             await _dbHelper.insertSource(source);
-            await loadSources();
-            return true;
+            return AddSourceResult(AddSourceStatus.success);
+          } else {
+            lastError = AddSourceStatus.unsupportedFormat;
           }
+        } else {
+          lastError = 'Errore HTTP ${response.statusCode}';
         }
       } catch (e) {
+        lastError = e;
         debugPrint('Error trying variant $variant: $e');
       }
     }
 
-    return false;
+    if (lastError is AddSourceStatus) return AddSourceResult(lastError);
+    if (lastError.toString().contains('SocketException')) {
+      return AddSourceResult(AddSourceStatus.networkError, message: 'Impossibile raggiungere il server');
+    }
+    return AddSourceResult(AddSourceStatus.unknownError, message: lastError?.toString());
+  }
+
+  Future<void> tryRepairLanguage(FeedSource source) async {
+    if (source.language != null && source.language!.isNotEmpty) return;
+
+    try {
+      final uri = Uri.parse(source.url);
+      final response = await http.get(uri, headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+      }).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+        String? detectedLang;
+
+        try {
+          var rss = RssFeed.parse(body);
+          detectedLang = rss.language;
+        } catch (_) {
+          try {
+            // For Atom, language is often in the feed element attribute xml:lang
+            // dart_rss might not expose it directly in a simple way, let's try manual XML parsing if needed
+            final document = XmlDocument.parse(body);
+            final feed = document.findElements('feed').firstOrNull;
+            detectedLang = feed?.getAttribute('xml:lang') ?? feed?.getAttribute('lang');
+          } catch (_) {}
+        }
+
+        if (detectedLang != null && detectedLang.isNotEmpty) {
+          if (detectedLang.contains('-')) {
+            detectedLang = detectedLang.split('-').first.toLowerCase();
+          } else {
+            detectedLang = detectedLang.toLowerCase();
+          }
+
+          final updated = source.copyWith(language: detectedLang);
+          await updateSource(updated);
+          debugPrint('Language repaired for ${source.name}: $detectedLang');
+        } else {
+          // Fallback: Check TLD of the URL
+          final host = uri.host.toLowerCase();
+          String? fallbackLang;
+          
+          if (host.endsWith('.it')) fallbackLang = 'it';
+          else if (host.endsWith('.fr')) fallbackLang = 'fr';
+          else if (host.endsWith('.es')) fallbackLang = 'es';
+          else if (host.endsWith('.de')) fallbackLang = 'de';
+          else if (host.endsWith('.uk') || host.endsWith('.us')) fallbackLang = 'en';
+          
+          if (fallbackLang != null) {
+            final updated = source.copyWith(language: fallbackLang);
+            await updateSource(updated);
+            debugPrint('Language repaired via TLD Fallback for ${source.name}: $fallbackLang');
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Error repairing language for ${source.url}: $e');
+    }
   }
 
   Future<void> updateSource(FeedSource source) async {
@@ -239,85 +449,152 @@ class FeedProvider with ChangeNotifier {
 
   Future<void> fetchFeeds() async {
     _isLoading = true;
+    _items = []; // Clear current items to show progression
+    _filteredItems = [];
     notifyListeners();
 
-    List<FeedItem> allItems = [];
     final activeSources = _sources.where((s) => s.isEnabled).toList();
+    
+    // Sort so favorites are processed in the first async "batch" 
+    activeSources.sort((a, b) {
+      if (a.isFavorite && !b.isFavorite) return -1;
+      if (!a.isFavorite && b.isFavorite) return 1;
+      return 0;
+    });
 
-    for (var source in activeSources) {
+    if (activeSources.isEmpty) {
+      _isLoading = false;
+      notifyListeners();
+      return;
+    }
+
+    int completed = 0;
+    final total = activeSources.length;
+
+    // Parallel fetch with incremental updates
+    await Future.wait(activeSources.map((source) async {
       try {
-        final response = await http.get(
-          Uri.parse(source.url),
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-          },
-        );
-        if (response.statusCode == 200) {
-          final body = utf8.decode(response.bodyBytes, allowMalformed: true);
-          
-          try {
-            var rssFeed = RssFeed.parse(body);
+        final fetchedItems = await _fetchItemsForSource(source);
+        _items.addAll(fetchedItems);
+        _items.sort((a, b) => b.pubDate.compareTo(a.pubDate));
+        _applyFilters();
+        notifyListeners();
+      } catch (e) {
+        debugPrint('Error fetching ${source.url}: $e');
+      } finally {
+        completed++;
+        if (completed == total) {
+          _isLoading = false;
+          notifyListeners();
+        }
+      }
+    }));
+  }
+
+  Future<List<FeedItem>> _fetchItemsForSource(FeedSource source) async {
+    List<FeedItem> sourceItems = [];
+    try {
+      final response = await http.get(
+        Uri.parse(source.url),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+        },
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+        
+        try {
+          var rssFeed = RssFeed.parse(body);
             for (var item in rssFeed.items) {
               String? imgUrl = _extractImageFromRss(item);
-              allItems.add(FeedItem(
+              String? vidUrl = _extractVideoFromRss(item);
+              sourceItems.add(FeedItem(
                 title: item.title ?? 'No title',
                 link: item.link ?? '',
                 description: item.description ?? '',
                 fullContent: item.content?.value ?? item.description,
                 imageUrl: imgUrl,
+                videoUrl: vidUrl,
                 pubDate: _parsePubDate(item.pubDate) ?? DateTime.now(),
                 sourceName: source.name,
+                sourceIconUrl: source.iconUrl,
               ));
             }
-          } catch (rssError) {
-            try {
-              var atomFeed = AtomFeed.parse(body);
-              for (var entry in atomFeed.items) {
-                String? imgUrl = _extractImageFromAtom(entry);
-                allItems.add(FeedItem(
-                  title: entry.title ?? 'No title',
-                  link: entry.links.firstOrNull?.href ?? '',
-                  description: entry.summary ?? '',
-                  fullContent: entry.content ?? entry.summary,
-                  imageUrl: imgUrl,
-                  pubDate: entry.updated != null ? _parsePubDate(entry.updated) ?? DateTime.now() : DateTime.now(),
-                  sourceName: source.name,
-                ));
-              }
-            } catch (atomError) {}
-          }
+        } catch (_) {
+          try {
+            var atomFeed = AtomFeed.parse(body);
+            for (var entry in atomFeed.items) {
+              String? imgUrl = _extractImageFromAtom(entry);
+              String? vidUrl = _extractVideoFromAtom(entry);
+              sourceItems.add(FeedItem(
+                title: entry.title ?? 'No title',
+                link: entry.links.firstOrNull?.href ?? '',
+                description: entry.summary ?? '',
+                fullContent: entry.content ?? entry.summary,
+                imageUrl: imgUrl,
+                videoUrl: vidUrl,
+                pubDate: entry.updated != null 
+                    ? _parsePubDate(entry.updated) ?? DateTime.now() 
+                    : DateTime.now(),
+                sourceName: source.name,
+                sourceIconUrl: source.iconUrl,
+              ));
+            }
+          } catch (_) {}
         }
-      } catch (e) {
-        debugPrint('Network error for ${source.url}: $e');
       }
+    } catch (e) {
+      debugPrint('Network error for ${source.url}: $e');
     }
-
-    allItems.sort((a, b) => b.pubDate.compareTo(a.pubDate));
-    _items = allItems;
-    _applyFilters();
-    _isLoading = false;
-    notifyListeners();
+    return sourceItems;
   }
 
   String? _extractImageFromRss(RssItem item) {
-    // 1. Enclosure
-    if (item.enclosure?.url != null) return item.enclosure!.url;
+    // Only use enclosure if it's an image
+    if (item.enclosure?.url != null && (item.enclosure!.type?.contains('image') ?? true)) {
+      return item.enclosure!.url;
+    }
     
-    // 2. Media:content (common in RSS) - check dc extensions or media extensions
-    // dart_rss might not parse it into a direct field, so we use description as fallback
-    
-    // 3. Regex in description
+    // Check media:content for images
+    if (item.media?.contents != null) {
+      for (var content in item.media!.contents) {
+        if (content.medium == 'image' || (content.type?.contains('image') ?? false)) {
+          return content.url;
+        }
+      }
+    }
+
+    // Check media:thumbnails for images (common in Corriere.it and others)
+    if (item.media?.thumbnails != null && item.media!.thumbnails.isNotEmpty) {
+      return item.media!.thumbnails.first.url;
+    }
+
     if (item.description != null) {
       final match = RegExp(r'<img[^>]+src="([^">]+)"').firstMatch(item.description!);
       if (match != null) return match.group(1);
     }
-
-    // 4. Content:encoded
     if (item.content?.value != null) {
        final match = RegExp(r'<img[^>]+src="([^">]+)"').firstMatch(item.content!.value);
        if (match != null) return match.group(1);
     }
+    return null;
+  }
+
+  String? _extractVideoFromRss(RssItem item) {
+    // Check enclosure for video
+    if (item.enclosure?.url != null && (item.enclosure!.type?.contains('video') ?? false)) {
+      return item.enclosure!.url;
+    }
     
+    // Check media:content for video
+    if (item.media?.contents != null) {
+      for (var content in item.media!.contents) {
+        if (content.medium == 'video' || (content.type?.contains('video') ?? false)) {
+          return content.url;
+        }
+      }
+    }
     return null;
   }
 
@@ -333,28 +610,27 @@ class FeedProvider with ChangeNotifier {
     return null;
   }
 
+  String? _extractVideoFromAtom(AtomItem item) {
+    // Atom enclosures are usually in links with rel="enclosure"
+    for (var link in item.links) {
+      if (link.rel == 'enclosure' && (link.type?.contains('video') ?? false)) {
+        return link.href;
+      }
+    }
+    return null;
+  }
+
   DateTime? _parsePubDate(String? pubDate) {
     if (pubDate == null) return null;
     try {
-      // 1. Try ISO 8601 (standard DateTime.parse)
       return DateTime.parse(pubDate);
     } catch (_) {
       try {
-        // 2. Try RFC 822 / RFC 1123 (Common RSS format: "Mon, 16 Feb 2026 11:00:00 +0100")
-        // The 'intl' package can help here, but we can also do a quick manual match for most common ones
-        // or use a more flexible parser if available.
-        // For now, let's use a regex-based approach or intl's DateFormat if we can guess the pattern.
-        
-        // Simplified RFC 822 parser (handles "16 Feb 2026 11:00:00")
         final months = {
           'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'May': 5, 'Jun': 6,
           'Jul': 7, 'Aug': 8, 'Sep': 9, 'Oct': 10, 'Nov': 11, 'Dec': 12
         };
-        
-        // Remove day of week (e.g., "Mon, ")
         String cleanDate = pubDate.contains(',') ? pubDate.split(',')[1].trim() : pubDate.trim();
-        
-        // Parts: ["16", "Feb", "2026", "11:00:00", "+0100"]
         List<String> parts = cleanDate.split(RegExp(r'\s+'));
         if (parts.length >= 4) {
           int day = int.parse(parts[0]);
@@ -364,10 +640,7 @@ class FeedProvider with ChangeNotifier {
           int hour = int.parse(timeParts[0]);
           int minute = int.parse(timeParts[1]);
           int second = timeParts.length > 2 ? int.parse(timeParts[2]) : 0;
-          
           DateTime dt = DateTime(year, month ?? 1, day, hour, minute, second);
-          
-          // Handle timezone offset if present (e.g., "+0100")
           if (parts.length >= 5) {
             String zone = parts[4];
             if (zone.startsWith('+') || zone.startsWith('-')) {
@@ -375,7 +648,7 @@ class FeedProvider with ChangeNotifier {
               int offsetHours = int.parse(zone.substring(1, 3));
               int offsetMinutes = int.parse(zone.substring(3, 5));
               Duration offset = Duration(hours: offsetHours, minutes: offsetMinutes) * factor;
-              return dt.subtract(offset).toLocal(); // Convert to local time
+              return dt.subtract(offset).toLocal();
             }
           }
           return dt;
@@ -387,47 +660,61 @@ class FeedProvider with ChangeNotifier {
     return null;
   }
 
-  // --- CSV Export & Import ---
-
   String generateCsv() {
     final buffer = StringBuffer();
-    // Header
     buffer.writeln('nome;lingua;categoria;url');
     for (var source in _sources) {
       final name = source.name.replaceAll(';', ',');
       final lang = (source.language ?? '').replaceAll(';', ',');
-      final cat = (source.category ?? 'MISC').replaceAll(';', ',');
+      final cat = source.categories.join(',').replaceAll(';', ',');
       final url = source.url.replaceAll(';', ',');
       buffer.writeln('$name;$lang;$cat;$url');
     }
     return buffer.toString();
   }
 
-  Future<void> importCsv(String csvContent, {required bool replaceDuplicates}) async {
-    final lines = csvContent.split('\n');
-    if (lines.isEmpty) return;
+  Future<ImportResult> importCsv(String csvContent, {required bool replaceDuplicates}) async {
+    final result = await _importCsvInternal(csvContent, replaceDuplicates: replaceDuplicates);
+    await loadSources();
+    return result;
+  }
 
-    // Skip header if present
+  Future<ImportResult> _importCsvInternal(String csvContent, {required bool replaceDuplicates}) async {
+    final lines = csvContent.split('\n');
+    if (lines.isEmpty) return ImportResult(success: 0, failed: 0, total: 0);
+
     int startLine = 0;
     if (lines[0].toLowerCase().contains('url')) {
       startLine = 1;
     }
 
+    int success = 0;
+    int failed = 0;
+    int totalProcessed = 0;
+
     for (int i = startLine; i < lines.length; i++) {
       final line = lines[i].trim();
       if (line.isEmpty) continue;
 
+      totalProcessed++;
       final parts = line.split(';');
-      if (parts.length < 4) continue;
+      if (parts.length < 4) {
+        failed++;
+        continue;
+      }
 
       final name = parts[0].trim();
       final lang = parts[1].trim();
       final cat = parts[2].trim();
       final url = parts[3].trim();
 
-      if (url.isEmpty) continue;
+      if (url.isEmpty) {
+        failed++;
+        continue;
+      }
 
       final cleanUrl = url.toLowerCase();
+      // Use _sources which should be updated if we are in bulk import from loadSources
       final existing = _sources.firstWhereOrNull((s) => s.url.toLowerCase() == cleanUrl);
 
       if (existing != null) {
@@ -435,23 +722,32 @@ class FeedProvider with ChangeNotifier {
           final updated = existing.copyWith(
             name: name.isEmpty ? existing.name : name,
             language: lang.isEmpty ? null : lang,
-            category: cat.isEmpty ? 'MISC' : cat,
+            categories: cat.isEmpty ? ['MISC'] : cat.split(','),
           );
-          await updateSource(updated);
+          await _dbHelper.updateSource(updated);
+          success++;
         } else {
-          // Ignore
-          continue;
+             // Considered "skipped" but effectively a success in terms of "processed without error"
+             // or we can count it as success if we want to show "Imported X items" where X includes skipped.
+             // For now let's just count it as success since it's in the DB.
+             success++;
         }
       } else {
-        // Add new
-        await addSource(name, url, category: cat.isEmpty ? 'MISC' : cat);
-        // addSource handles lang normalization, but we can update it if we have it in CSV
-        if (lang.isNotEmpty) {
-          final last = (await _dbHelper.getSources()).lastWhere((s) => s.url == url);
-          await updateSource(last.copyWith(language: lang));
+        final result = await _addSourceInternal(name, url, categories: cat.isEmpty ? ['MISC'] : cat.split(','));
+        if (result.status == AddSourceStatus.success) {
+          success++;
+          if (lang.isNotEmpty) {
+             final sourcesFromDb = await _dbHelper.getSources();
+             final last = sourcesFromDb.lastWhereOrNull((s) => s.url == url);
+             if (last != null) {
+               await _dbHelper.updateSource(last.copyWith(language: lang));
+             }
+          }
+        } else {
+          failed++;
         }
       }
     }
-    await loadSources();
+    return ImportResult(success: success, failed: failed, total: totalProcessed);
   }
 }
