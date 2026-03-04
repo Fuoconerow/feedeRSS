@@ -67,11 +67,11 @@ dev_dependencies:
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
-  image_path: "assets/icon/app_icon.png"
+  image_path: "icona_nuova.png"
   min_sdk_android: 21 # android min sdk min:16, default:21
   windows:
     generate: true
-    image_path: "assets/icon/app_icon.png"
+    image_path: "icona_nuova.png"
     icon_size: 256 # min:48, max:256, default:256
 
 # For information on the generic Dart part of this file, see the
