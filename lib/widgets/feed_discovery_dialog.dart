@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/feed_provider.dart';
 import '../models/feed_search_result.dart';
+import '../screens/feed_preview_screen.dart';
 import 'add_source_dialog.dart';
 
 class FeedDiscoveryDialog extends StatefulWidget {
@@ -46,7 +47,7 @@ class _FeedDiscoveryDialogState extends State<FeedDiscoveryDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: Colors.grey[900],
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 24), // Halved horizontal margin (from 16 to 8)
       title: const Text('Cerca Nuove Fonti'),
       content: SizedBox(
         width: MediaQuery.of(context).size.width,
@@ -87,6 +88,7 @@ class _FeedDiscoveryDialogState extends State<FeedDiscoveryDialog> {
                           itemBuilder: (context, index) {
                             final result = _results[index];
                             return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 4), // Halved horizontal content padding (from 16/8 to 4)
                               leading: result.iconUrl != null
                                   ? ClipRRect(
                                       borderRadius: BorderRadius.circular(4),
@@ -109,6 +111,21 @@ class _FeedDiscoveryDialogState extends State<FeedDiscoveryDialog> {
                                 style: const TextStyle(color: Colors.grey, fontSize: 12),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.visibility_outlined, color: Colors.blue, size: 20), // Changed icon to visibility for "preview" feel
+                                tooltip: 'Anteprima feed',
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => FeedPreviewScreen(
+                                        url: result.url,
+                                        title: result.title,
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                               onTap: () {
                                 Navigator.pop(context);

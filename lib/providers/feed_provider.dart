@@ -331,7 +331,7 @@ class FeedProvider with ChangeNotifier {
         }).timeout(const Duration(seconds: 10));
 
         if (response.statusCode == 200) {
-          final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+          final body = _decodeBody(response);
           bool isValid = false;
           String? iconUrl;
           
@@ -339,13 +339,7 @@ class FeedProvider with ChangeNotifier {
             var rss = RssFeed.parse(body);
             if (name.isEmpty) finalName = rss.title ?? variant;
             finalLang = rss.language;
-            if (detectedCategories.isEmpty && rss.categories.isNotEmpty) {
-              detectedCategories = rss.categories
-                  .map((c) => c.value)
-                  .where((v) => v != null && v.isNotEmpty)
-                  .cast<String>()
-                  .toList();
-            }
+            // Removed auto-extraction of categories from feed to avoid unwanted strings
             iconUrl = rss.image?.url;
             isValid = true;
           } catch (_) {
@@ -381,7 +375,7 @@ class FeedProvider with ChangeNotifier {
               name: finalName.isEmpty ? variant : finalName,
               url: variant,
               language: finalLang,
-              categories: detectedCategories.isNotEmpty ? detectedCategories : ['MISC'],
+              categories: detectedCategories.isNotEmpty ? detectedCategories : ['a062'],
               iconUrl: iconUrl,
             );
             await _dbHelper.insertSource(source);
@@ -415,7 +409,7 @@ class FeedProvider with ChangeNotifier {
       }).timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
-        final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+        final body = _decodeBody(response);
         String? detectedLang;
 
         try {
@@ -552,7 +546,7 @@ class FeedProvider with ChangeNotifier {
       ).timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
-        final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+        final body = _decodeBody(response);
         
         try {
           var rssFeed = RssFeed.parse(body);
@@ -828,7 +822,8 @@ class FeedProvider with ChangeNotifier {
       );
 
       if (response.statusCode == 200) {
-        final data = json.decode(response.body);
+        final body = _decodeBody(response);
+        final data = json.decode(body);
         final results = data['results'] as List;
         return results.map((item) => FeedSearchResult.fromJson(item)).toList();
       }
@@ -836,5 +831,145 @@ class FeedProvider with ChangeNotifier {
       debugPrint('Error searching feeds: $e');
     }
     return [];
+  }
+
+  Future<int> checkFeedActivity(String url) async {
+    try {
+      final uri = Uri.parse(url);
+      final response = await http.get(uri, headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+      }).timeout(const Duration(seconds: 15));
+
+      if (response.statusCode == 200) {
+        final body = _decodeBody(response);
+        int count = 0;
+        final fifteenDaysAgo = DateTime.now().subtract(const Duration(days: 15));
+
+        try {
+          var rss = RssFeed.parse(body);
+          for (var item in rss.items) {
+            final date = _parsePubDate(item.pubDate);
+            if (date != null && date.isAfter(fifteenDaysAgo)) {
+              count++;
+            }
+          }
+        } catch (_) {
+          try {
+            var atom = AtomFeed.parse(body);
+            for (var entry in atom.items) {
+              final date = entry.updated != null ? _parsePubDate(entry.updated) : null;
+              if (date != null && date.isAfter(fifteenDaysAgo)) {
+                count++;
+              }
+            }
+          } catch (_) {}
+        }
+        return count;
+      }
+    } catch (e) {
+      debugPrint('Error checking feed activity for $url: $e');
+    }
+    return -1; // Error or no items
+  }
+
+  Future<List<FeedItem>> fetchTemporaryFeed(String url) async {
+    try {
+      final uri = Uri.parse(url);
+      final response = await http.get(uri, headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+      }).timeout(const Duration(seconds: 15));
+
+      if (response.statusCode == 200) {
+        final body = _decodeBody(response);
+        List<FeedItem> items = [];
+
+        try {
+          var rssFeed = RssFeed.parse(body);
+          final xmlDoc = XmlDocument.parse(body);
+          final xmlItems = xmlDoc.findAllElements('item').toList();
+
+          for (var i = 0; i < rssFeed.items.length; i++) {
+            final item = rssFeed.items[i];
+            String? imgUrl = _extractImageFromRss(item);
+            
+            if (imgUrl == null && i < xmlItems.length) {
+              final customImg = xmlItems[i].findElements('image').firstOrNull?.innerText;
+              if (customImg != null && customImg.trim().isNotEmpty) {
+                imgUrl = customImg.trim();
+              }
+            }
+
+            String sName = rssFeed.title ?? 'Preview';
+
+            items.add(FeedItem(
+              title: item.title ?? 'No title',
+              link: item.link ?? '',
+              description: item.description ?? '',
+              fullContent: item.content?.value ?? item.description,
+              imageUrl: imgUrl,
+              videoUrl: _extractVideoFromRss(item),
+              pubDate: _sanitizePubDate(_parsePubDate(item.pubDate)),
+              sourceName: sName,
+              sourceIconUrl: rssFeed.image?.url,
+            ));
+          }
+        } catch (_) {
+          try {
+            var atomFeed = AtomFeed.parse(body);
+            for (var entry in atomFeed.items) {
+              String sName = atomFeed.title ?? 'Preview';
+
+              items.add(FeedItem(
+                title: entry.title ?? 'No title',
+                link: entry.links.firstOrNull?.href ?? '',
+                description: entry.summary ?? '',
+                fullContent: entry.content ?? entry.summary,
+                imageUrl: _extractImageFromAtom(entry),
+                videoUrl: _extractVideoFromAtom(entry),
+                pubDate: _sanitizePubDate(entry.updated != null ? _parsePubDate(entry.updated) : null),
+                sourceName: sName,
+                sourceIconUrl: atomFeed.icon ?? atomFeed.logo,
+              ));
+            }
+          } catch (_) {}
+        }
+        
+        items.sort((a, b) => b.pubDate.compareTo(a.pubDate));
+        return items;
+      }
+    } catch (e) {
+      debugPrint('Error fetching temporary feed: $e');
+    }
+    return [];
+  }
+
+  String _decodeBody(http.Response response) {
+    // 1. Check Content-Type header
+    final contentType = response.headers['content-type']?.toLowerCase() ?? '';
+    
+    // 2. Peek into the first few bytes to find XML declaration
+    final len = response.bodyBytes.length < 500 ? response.bodyBytes.length : 500;
+    final initialString = String.fromCharCodes(response.bodyBytes.sublist(0, len)).toLowerCase();
+    
+    // Prioritize explicit encoding from XML or Header if it's NOT UTF-8
+    if (contentType.contains('charset=iso-8859-1') || 
+        contentType.contains('charset=latin1') ||
+        contentType.contains('charset=windows-1252') ||
+        initialString.contains('encoding="iso-8859-1"') || 
+        initialString.contains("encoding='iso-8859-1'") ||
+        initialString.contains('encoding="windows-1252"') ||
+        initialString.contains("encoding='windows-1252'")) {
+      return latin1.decode(response.bodyBytes);
+    }
+
+    // Default strategy: Try UTF-8 (strictly), fallback to Latin1
+    // We avoid allowMalformed: true here because we WANT it to fail 
+    // if it's actually an older encoding like ISO-8859-1.
+    try {
+      return utf8.decode(response.bodyBytes);
+    } catch (_) {
+      // If UTF-8 fails, it's almost certainly an 8-bit encoding like Latin1
+      return latin1.decode(response.bodyBytes);
+    }
   }
 }

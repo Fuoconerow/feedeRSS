@@ -106,7 +106,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 feedProvider.setSearchQuery(val);
               },
             )
-          : const Text('feedeRSS'),
+          : Text(
+              feedProvider.soloSourceId != null
+                  ? (feedProvider.sources.firstWhereOrNull((s) => s.id == feedProvider.soloSourceId)?.name ?? 'feedeRSS')
+                  : 'feedeRSS',
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+            ),
         backgroundColor: Colors.black,
         actions: [
           if (_isSearching)

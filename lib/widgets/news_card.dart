@@ -46,33 +46,40 @@ class NewsCard extends StatelessWidget {
             children: [
               // 1st Row: Source (Left) / Date (Right)
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      if (item.sourceIconUrl != null) ...[
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: Image.network(
-                            item.sourceIconUrl!,
-                            width: 16,
-                            height: 16,
-                            errorBuilder: (context, error, stackTrace) => 
-                                const Icon(Icons.rss_feed, size: 16, color: Colors.grey),
+                  Expanded(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (item.sourceIconUrl != null) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: Image.network(
+                              item.sourceIconUrl!,
+                              width: 16,
+                              height: 16,
+                              errorBuilder: (context, error, stackTrace) => 
+                                  const Icon(Icons.rss_feed, size: 16, color: Colors.grey),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Flexible(
+                          child: Text(
+                            item.sourceName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.grey[400],
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 6),
                       ],
-                      Text(
-                        item.sourceName,
-                        style: TextStyle(
-                          color: Colors.grey[400],
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     DateFormat('dd/MM HH:mm').format(item.pubDate),
                     style: TextStyle(color: Colors.grey[500], fontSize: 11),
