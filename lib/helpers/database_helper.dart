@@ -85,6 +85,17 @@ class DatabaseHelper {
     return await db.insert('sources', source.toMap());
   }
 
+  Future<void> insertSourcesBatch(List<FeedSource> sources) async {
+    Database db = await database;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (var source in sources) {
+        batch.insert('sources', source.toMap());
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
   Future<List<FeedSource>> getSources() async {
     Database db = await database;
     List<Map<String, dynamic>> maps = await db.query('sources');

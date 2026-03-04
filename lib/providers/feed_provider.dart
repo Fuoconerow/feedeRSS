@@ -9,6 +9,8 @@ import '../models/feed_source.dart';
 import '../models/feed_item.dart';
 import '../helpers/database_helper.dart';
 import '../helpers/category_constants.dart';
+import 'package:csv/csv.dart';
+import '../models/feed_search_result.dart';
 
 class ImportResult {
   final int success;
@@ -47,6 +49,8 @@ class FeedProvider with ChangeNotifier {
   DateTime? _filterEndDate;
   bool _filterOnlyFavorites = false;
   int? _soloSourceId;
+  String? _searchQuery;
+  Set<String> _searchFields = {'title'}; // Default to title search
 
   List<FeedSource> get sources => _sources;
   List<FeedItem> get items => _filteredItems; // Return filtered items
@@ -58,6 +62,8 @@ class FeedProvider with ChangeNotifier {
   DateTime? get filterEndDate => _filterEndDate;
   bool get filterOnlyFavorites => _filterOnlyFavorites;
   int? get soloSourceId => _soloSourceId;
+  String? get searchQuery => _searchQuery;
+  Set<String> get searchFields => _searchFields;
 
   int getCategoryUsageCount(String categoryId) {
     return _sources.where((s) => s.categories.contains(categoryId)).length;
@@ -109,6 +115,8 @@ class FeedProvider with ChangeNotifier {
     }
   }
 
+
+
   Future<bool> loadDefaultFeeds(String csvUrl) async {
     try {
       final response = await http.get(Uri.parse(csvUrl));
@@ -134,6 +142,8 @@ class FeedProvider with ChangeNotifier {
     DateTime? startDate,
     DateTime? endDate,
     bool? onlyFavorites,
+    String? searchQuery,
+    Set<String>? searchFields,
   }) {
     if (categories != null) {
       _filterCategories = categories;
@@ -146,6 +156,20 @@ class FeedProvider with ChangeNotifier {
       _filterOnlyFavorites = onlyFavorites;
       if (_filterOnlyFavorites) _filterCategories = null;
     }
+    if (searchQuery != null) _searchQuery = searchQuery;
+    if (searchFields != null) _searchFields = searchFields;
+    _applyFilters();
+    notifyListeners();
+  }
+
+  void setSearchQuery(String? query) {
+    _searchQuery = query;
+    _applyFilters();
+    notifyListeners();
+  }
+
+  void setSearchFields(Set<String> fields) {
+    _searchFields = fields;
     _applyFilters();
     notifyListeners();
   }
@@ -181,6 +205,7 @@ class FeedProvider with ChangeNotifier {
     _filterStartDate = null;
     _filterEndDate = null;
     _filterOnlyFavorites = false;
+    _searchQuery = null;
     _applyFilters();
     notifyListeners();
   }
@@ -193,6 +218,21 @@ class FeedProvider with ChangeNotifier {
       if (uniqueItems.containsKey(key)) continue;
 
       final source = _sources.firstWhereOrNull((s) => s.name == item.sourceName);
+
+      if (_searchQuery != null && _searchQuery!.isNotEmpty) {
+        final query = _searchQuery!.toLowerCase();
+        bool match = false;
+        if (_searchFields.contains('title') && item.title.toLowerCase().contains(query)) {
+          match = true;
+        }
+        if (!match && _searchFields.contains('subtitle') && item.description.toLowerCase().contains(query)) {
+          match = true;
+        }
+        if (!match && _searchFields.contains('body') && (item.fullContent ?? '').toLowerCase().contains(query)) {
+          match = true;
+        }
+        if (!match) continue;
+      }
 
       if (_soloSourceId != null) {
         if (source == null || source.id != _soloSourceId) continue;
@@ -516,8 +556,21 @@ class FeedProvider with ChangeNotifier {
         
         try {
           var rssFeed = RssFeed.parse(body);
-            for (var item in rssFeed.items) {
+            final xmlDoc = XmlDocument.parse(body);
+            final items = xmlDoc.findAllElements('item').toList();
+
+            for (var i = 0; i < rssFeed.items.length; i++) {
+              final item = rssFeed.items[i];
               String? imgUrl = _extractImageFromRss(item);
+
+              // Fallback for custom <image> tags (like in Vivere Pesaro)
+              if (imgUrl == null && i < items.length) {
+                final customImg = items[i].findElements('image').firstOrNull?.innerText;
+                if (customImg != null && customImg.trim().isNotEmpty) {
+                  imgUrl = customImg.trim();
+                }
+              }
+
               String? vidUrl = _extractVideoFromRss(item);
               sourceItems.add(FeedItem(
                 title: item.title ?? 'No title',
@@ -526,7 +579,7 @@ class FeedProvider with ChangeNotifier {
                 fullContent: item.content?.value ?? item.description,
                 imageUrl: imgUrl,
                 videoUrl: vidUrl,
-                pubDate: _parsePubDate(item.pubDate) ?? DateTime.now(),
+                pubDate: _sanitizePubDate(_parsePubDate(item.pubDate)),
                 sourceName: source.name,
                 sourceIconUrl: source.iconUrl,
               ));
@@ -544,9 +597,8 @@ class FeedProvider with ChangeNotifier {
                 fullContent: entry.content ?? entry.summary,
                 imageUrl: imgUrl,
                 videoUrl: vidUrl,
-                pubDate: entry.updated != null 
-                    ? _parsePubDate(entry.updated) ?? DateTime.now() 
-                    : DateTime.now(),
+                pubDate: _sanitizePubDate(entry.updated != null 
+                    ? _parsePubDate(entry.updated) : null),
                 sourceName: source.name,
                 sourceIconUrl: source.iconUrl,
               ));
@@ -560,16 +612,26 @@ class FeedProvider with ChangeNotifier {
     return sourceItems;
   }
 
+  DateTime _sanitizePubDate(DateTime? date) {
+    final now = DateTime.now();
+    if (date == null) return now;
+    // Buffer of 1 hour to account for server clock discrepancies
+    if (date.isAfter(now.add(const Duration(hours: 1)))) {
+      return DateTime(1970); // Put it at the very bottom
+    }
+    return date;
+  }
+
   String? _extractImageFromRss(RssItem item) {
     // Only use enclosure if it's an image
-    if (item.enclosure?.url != null && (item.enclosure!.type?.contains('image') ?? true)) {
+    if (item.enclosure?.url != null && item.enclosure!.url!.isNotEmpty && (item.enclosure!.type?.contains('image') ?? true)) {
       return item.enclosure!.url;
     }
     
     // Check media:content for images
     if (item.media?.contents != null) {
       for (var content in item.media!.contents) {
-        if (content.medium == 'image' || (content.type?.contains('image') ?? false)) {
+        if ((content.medium == 'image' || (content.type?.contains('image') ?? false)) && content.url != null && content.url!.isNotEmpty) {
           return content.url;
         }
       }
@@ -577,16 +639,17 @@ class FeedProvider with ChangeNotifier {
 
     // Check media:thumbnails for images (common in Corriere.it and others)
     if (item.media?.thumbnails != null && item.media!.thumbnails.isNotEmpty) {
-      return item.media!.thumbnails.first.url;
+      final url = item.media!.thumbnails.first.url;
+      if (url != null && url.isNotEmpty) return url;
     }
 
     if (item.description != null) {
-      final match = RegExp(r'<img[^>]+src="([^">]+)"').firstMatch(item.description!);
-      if (match != null) return match.group(1);
+      final match = RegExp(r'<img[^>]+src=["' + "'" + r']([^"' + "'" + r'>]+)["' + "'" + r']', caseSensitive: false).firstMatch(item.description!);
+      if (match != null && match.group(1)!.isNotEmpty) return match.group(1);
     }
     if (item.content?.value != null) {
-       final match = RegExp(r'<img[^>]+src="([^">]+)"').firstMatch(item.content!.value);
-       if (match != null) return match.group(1);
+       final match = RegExp(r'<img[^>]+src=["' + "'" + r']([^"' + "'" + r'>]+)["' + "'" + r']', caseSensitive: false).firstMatch(item.content!.value);
+       if (match != null && match.group(1)!.isNotEmpty) return match.group(1);
     }
     return null;
   }
@@ -610,12 +673,12 @@ class FeedProvider with ChangeNotifier {
 
   String? _extractImageFromAtom(AtomItem item) {
     if (item.summary != null) {
-      final match = RegExp(r'<img[^>]+src="([^">]+)"').firstMatch(item.summary!);
-      if (match != null) return match.group(1);
+      final match = RegExp(r'<img[^>]+src=["' + "'" + r']([^"' + "'" + r'>]+)["' + "'" + r']', caseSensitive: false).firstMatch(item.summary!);
+      if (match != null && match.group(1)!.isNotEmpty) return match.group(1);
     }
     if (item.content != null) {
-      final match = RegExp(r'<img[^>]+src="([^">]+)"').firstMatch(item.content!);
-      if (match != null) return match.group(1);
+      final match = RegExp(r'<img[^>]+src=["' + "'" + r']([^"' + "'" + r'>]+)["' + "'" + r']', caseSensitive: false).firstMatch(item.content!);
+      if (match != null && match.group(1)!.isNotEmpty) return match.group(1);
     }
     return null;
   }
@@ -690,33 +753,32 @@ class FeedProvider with ChangeNotifier {
   }
 
   Future<ImportResult> _importCsvInternal(String csvContent, {required bool replaceDuplicates}) async {
-    final lines = csvContent.split('\n');
-    if (lines.isEmpty) return ImportResult(success: 0, failed: 0, total: 0);
+    final rows = const CsvToListConverter(fieldDelimiter: ';', eol: '\n').convert(csvContent.replaceAll('\r\n', '\n'));
+    if (rows.isEmpty) return ImportResult(success: 0, failed: 0, total: 0);
 
-    int startLine = 0;
-    if (lines[0].toLowerCase().contains('url')) {
-      startLine = 1;
+    int startRow = 0;
+    if (rows[0].isNotEmpty && rows[0][0].toString().toLowerCase().contains('nome')) {
+      startRow = 1;
     }
 
     int success = 0;
     int failed = 0;
     int totalProcessed = 0;
 
-    for (int i = startLine; i < lines.length; i++) {
-      final line = lines[i].trim();
-      if (line.isEmpty) continue;
+    for (int i = startRow; i < rows.length; i++) {
+      final row = rows[i];
+      if (row.isEmpty) continue;
 
       totalProcessed++;
-      final parts = line.split(';');
-      if (parts.length < 4) {
+      if (row.length < 4) {
         failed++;
         continue;
       }
 
-      final name = parts[0].trim();
-      final lang = parts[1].trim();
-      final cat = parts[2].trim();
-      final url = parts[3].trim();
+      final name = row[0].toString().trim();
+      final lang = row[1].toString().trim();
+      final cat = row[2].toString().trim();
+      final url = row[3].toString().trim();
 
       if (url.isEmpty) {
         failed++;
@@ -724,7 +786,6 @@ class FeedProvider with ChangeNotifier {
       }
 
       final cleanUrl = url.toLowerCase();
-      // Use _sources which should be updated if we are in bulk import from loadSources
       final existing = _sources.firstWhereOrNull((s) => s.url.toLowerCase() == cleanUrl);
 
       if (existing != null) {
@@ -732,26 +793,23 @@ class FeedProvider with ChangeNotifier {
           final updated = existing.copyWith(
             name: name.isEmpty ? existing.name : name,
             language: lang.isEmpty ? null : lang,
-            categories: cat.isEmpty ? ['MISC'] : cat.split(','),
+            categories: cat.isEmpty ? ['a062'] : cat.split(','),
           );
           await _dbHelper.updateSource(updated);
           success++;
         } else {
-             // Considered "skipped" but effectively a success in terms of "processed without error"
-             // or we can count it as success if we want to show "Imported X items" where X includes skipped.
-             // For now let's just count it as success since it's in the DB.
-             success++;
+          success++;
         }
       } else {
-        final result = await _addSourceInternal(name, url, categories: cat.isEmpty ? ['MISC'] : cat.split(','));
+        final result = await _addSourceInternal(name, url, categories: cat.isEmpty ? ['a062'] : cat.split(','));
         if (result.status == AddSourceStatus.success) {
           success++;
           if (lang.isNotEmpty) {
-             final sourcesFromDb = await _dbHelper.getSources();
-             final last = sourcesFromDb.lastWhereOrNull((s) => s.url == url);
-             if (last != null) {
-               await _dbHelper.updateSource(last.copyWith(language: lang));
-             }
+            final sourcesFromDb = await _dbHelper.getSources();
+            final last = sourcesFromDb.lastWhereOrNull((s) => s.url == url);
+            if (last != null) {
+              await _dbHelper.updateSource(last.copyWith(language: lang));
+            }
           }
         } else {
           failed++;
@@ -759,5 +817,24 @@ class FeedProvider with ChangeNotifier {
       }
     }
     return ImportResult(success: success, failed: failed, total: totalProcessed);
+  }
+
+  Future<List<FeedSearchResult>> searchOnlineFeeds(String query) async {
+    if (query.isEmpty) return [];
+    
+    try {
+      final response = await http.get(
+        Uri.parse('https://cloud.feedly.com/v3/search/feeds?query=${Uri.encodeComponent(query)}&count=20'),
+      );
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final results = data['results'] as List;
+        return results.map((item) => FeedSearchResult.fromJson(item)).toList();
+      }
+    } catch (e) {
+      debugPrint('Error searching feeds: $e');
+    }
+    return [];
   }
 }

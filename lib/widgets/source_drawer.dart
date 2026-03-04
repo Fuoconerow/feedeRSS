@@ -6,6 +6,7 @@ import '../models/feed_source.dart';
 import '../helpers/category_constants.dart';
 import '../providers/settings_provider.dart';
 import 'add_source_dialog.dart';
+import 'feed_discovery_dialog.dart';
 
 class SourceDrawer extends StatefulWidget {
   const SourceDrawer({super.key});
@@ -60,6 +61,14 @@ class _SourceDrawerState extends State<SourceDrawer> {
           ),
           actions: [
             if (!_isSelectionMode) ...[
+              IconButton(
+                icon: const Icon(Icons.search),
+                tooltip: 'Cerca nuove fonti',
+                onPressed: () => showDialog(
+                  context: context,
+                  builder: (context) => const FeedDiscoveryDialog(),
+                ),
+              ),
               IconButton(
                 icon: const Icon(Icons.delete_outline),
                 onPressed: _toggleSelectionMode,

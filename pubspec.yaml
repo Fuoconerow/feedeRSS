@@ -50,6 +50,7 @@ dependencies:
   file_picker: ^8.1.7
   path_provider: ^2.1.5
   html: ^0.15.6
+  csv: ^6.0.0
 
 dev_dependencies:
   flutter_test:

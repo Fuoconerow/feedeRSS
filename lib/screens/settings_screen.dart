@@ -86,15 +86,6 @@ class SettingsScreen extends StatelessWidget {
                   () => _importFeeds(context, feedProvider),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildActionButton(
-                  context,
-                  Icons.cloud_download,
-                  'Default',
-                  () => _loadDefaultFeeds(context, feedProvider),
-                ),
-              ),
             ],
           ),
 
@@ -183,6 +174,98 @@ class SettingsScreen extends StatelessWidget {
                   MaterialPageRoute(builder: (context) => const BookmarksScreen()),
                 );
               },
+            ),
+          ),
+
+          const SizedBox(height: 24),
+          
+          // 4.1 Image Height Setting
+          const Text(
+            'Altezza immagini in home',
+            style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: Colors.grey[900],
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.grey[800]!),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: settings.imageHeight,
+                isExpanded: true,
+                dropdownColor: Colors.grey[900],
+                style: const TextStyle(color: Colors.white),
+                icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white),
+                items: [
+                  {'value': 'none', 'label': 'Nessuna immagine'},
+                  {'value': 'small', 'label': 'Stretta'},
+                  {'value': 'medium', 'label': 'Media'},
+                  {'value': 'full', 'label': 'Intera'},
+                ].map((item) {
+                  return DropdownMenuItem(
+                    value: item['value'],
+                    child: Text(item['label']!),
+                  );
+                }).toList(),
+                onChanged: (val) {
+                  if (val != null) settings.setImageHeight(val);
+                },
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 24),
+          
+          // 4.5 Default Home Setting
+          const Text(
+            'Home di Default',
+            style: TextStyle(color: Colors.grey, fontSize: 13, fontWeight: FontWeight.bold),
+          ),
+          const Text(
+            'Scegli quale raggruppamento deve essere selezionato all\'apertura.',
+            style: TextStyle(color: Colors.grey, fontSize: 11),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: Colors.grey[900],
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.grey[800]!),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String?>(
+                value: settings.defaultHomeGroupId,
+                isExpanded: true,
+                dropdownColor: Colors.grey[900],
+                style: const TextStyle(color: Colors.white),
+                icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white),
+                hint: const Text('Nessuno (Tutte)', style: TextStyle(color: Colors.grey)),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('Nessuno (Mostra tutte)'),
+                  ),
+                  ...settings.feedGroups.map((group) {
+                    return DropdownMenuItem<String?>(
+                      value: group.id,
+                      child: Row(
+                        children: [
+                          Icon(group.icon, size: 18, color: Colors.blue),
+                          const SizedBox(width: 8),
+                          Text(group.name),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+                onChanged: (val) {
+                  settings.setDefaultHomeGroupId(val);
+                },
+              ),
             ),
           ),
 
@@ -408,31 +491,6 @@ class SettingsScreen extends StatelessWidget {
            _showSnack(context, 'Importazione completata.');
         }
       }
-  }
-
-  void _loadDefaultFeeds(BuildContext context, FeedProvider provider) {
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: Colors.grey[900],
-          title: const Text('Carica Default'),
-          content: const Text('Caricare le fonti predefinite?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Annulla'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                provider.loadDefaultFeeds('https://pastebin.com/raw/S6fRZxXq');
-                Navigator.pop(ctx);
-                _showSnack(context, 'Caricamento avviato...');
-              },
-              child: const Text('Carica'),
-            ),
-          ],
-        ),
-      );
   }
 
   void _showSnack(BuildContext context, String msg) {

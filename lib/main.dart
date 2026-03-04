@@ -6,7 +6,7 @@ import 'providers/feed_provider.dart';
 import 'providers/settings_provider.dart';
 import 'screens/home_screen.dart';
 
-void main() {
+void main() async {
   if (Platform.isWindows || Platform.isLinux) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;

@@ -14,7 +14,7 @@ class FeedSource {
     required this.url,
     this.isEnabled = true,
     this.language,
-    this.categories = const ['MISC'],
+    this.categories = const ['a062'],
     this.isFavorite = false,
     this.iconUrl,
   });
@@ -54,8 +54,8 @@ class FeedSource {
       isEnabled: map['isEnabled'] == 1,
       language: map['language'],
       categories: (catString == null || catString.isEmpty)
-          ? ['MISC']
-          : catString.split(','),
+           ? ['a062']
+           : catString.split(','),
       isFavorite: map['isFavorite'] == 1,
       iconUrl: map['iconUrl'],
     );

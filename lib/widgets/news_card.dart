@@ -5,6 +5,7 @@ import 'package:html/parser.dart' as html_parser;
 import '../models/feed_item.dart';
 import '../models/feed_source.dart';
 import '../providers/feed_provider.dart';
+import '../providers/settings_provider.dart';
 import '../screens/article_screen.dart';
 import 'add_source_dialog.dart';
 
@@ -91,25 +92,60 @@ class NewsCard extends StatelessWidget {
                   color: Colors.white,
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 5),
               
-              // 3rd Row: Image (height = 3 title lines, cropped)
-              if (item.imageUrl != null)
-                Container(
-                  width: double.infinity,
-                  height: 100, // Approximate height of 3 title lines
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(4),
-                    image: DecorationImage(
-                      image: NetworkImage(item.imageUrl!),
-                      fit: BoxFit.cover,
-                    ),
-                  ),
+              // 3rd Row: Image (height dynamic)
+              if (item.imageUrl != null && item.imageUrl!.isNotEmpty)
+                Consumer<SettingsProvider>(
+                  builder: (context, settings, child) {
+                    double height;
+                    switch (settings.imageHeight) {
+                      case 'none':
+                        return const SizedBox.shrink();
+                      case 'small':
+                        height = 80;
+                        break;
+                      case 'full':
+                        height = 240;
+                        break;
+                      case 'medium':
+                      default:
+                        height = 160;
+                    }
+
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 5),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: Container(
+                          width: double.infinity,
+                          height: height,
+                          color: Colors.black12,
+                          child: Image.network(
+                            item.imageUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) {
+                              debugPrint('Error loading image ${item.imageUrl}: $error');
+                              return Container(
+                                color: Colors.grey[800],
+                                child: const Center(
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    color: Colors.grey,
+                                    size: 40,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               
               // 4th Row: Preview (max 2 lines)
               if (previewText.isNotEmpty) ...[
-                const SizedBox(height: 10),
                 Text(
                   previewText,
                   maxLines: 2,

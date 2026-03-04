@@ -7,7 +7,9 @@ import '../helpers/category_constants.dart';
 
 class AddSourceDialog extends StatefulWidget {
   final FeedSource? source;
-  const AddSourceDialog({super.key, this.source});
+  final String? initialUrl;
+  final String? initialName;
+  const AddSourceDialog({super.key, this.source, this.initialUrl, this.initialName});
 
   @override
   State<AddSourceDialog> createState() => _AddSourceDialogState();
@@ -30,6 +32,9 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
       _urlController.text = widget.source!.url;
       _selectedCategories = List.from(widget.source!.categories);
       _isFavorite = widget.source!.isFavorite;
+    } else {
+      if (widget.initialName != null) _nameController.text = widget.initialName!;
+      if (widget.initialUrl != null) _urlController.text = widget.initialUrl!;
     }
   }
 
@@ -271,7 +276,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                   if (_selectedCategories.isEmpty)
                     const Padding(
                       padding: EdgeInsets.only(bottom: 16),
-                      child: Text('Nessuna categoria selezionata (verrà usata MISC)', style: TextStyle(color: Colors.grey, fontSize: 12, fontStyle: FontStyle.italic)),
+                      child: Text('Nessuna categoria selezionata (verrà usata Varie)', style: TextStyle(color: Colors.grey, fontSize: 12, fontStyle: FontStyle.italic)),
                     )
                   else
                     Padding(
@@ -336,7 +341,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                               name: name.isEmpty ? widget.source!.name : name,
                               url: url,
                               categories: _selectedCategories.isEmpty
-                                  ? ['MISC']
+                                  ? ['a062']
                                   : _selectedCategories,
                             );
                             await provider.updateSource(updatedSource);

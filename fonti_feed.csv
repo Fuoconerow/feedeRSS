@@ -1,0 +1,43 @@
+nome;lingua;categoria;url
+ANSA - Cronaca;it;a015;https://www.ansa.it/sito/notizie/cronaca/cronaca_rss.xml
+ANSA - Foto;it;a027;https://www.ansa.it/sito/photogallery/foto_rss.xml
+ANSA - Marche;it;a032;https://www.ansa.it/marche/notizie/marche_rss.xml
+ANSA - Motori;it;a039;https://www.ansa.it/canale_motori/notizie/motori_rss.xml
+ANSA - Politica;it;a048;https://www.ansa.it/sito/notizie/politica/politica_rss.xml
+ANSA - Prima Pagina;it;a062,a042;https://www.ansa.it/sito/ansait_rss.xml
+ANSA - Salute e Benessere;it;a008;https://www.ansa.it/canale_saluteebenessere/notizie/saluteebenessere_rss.xml
+ANSA - Terra e Gusto;it;a016;https://www.ansa.it/canale_terraegusto/notizie/terraegusto_rss.xml
+Avvenire;it;a062,a042;https://rss.draghetti.it/avvenire.xml
+CORRIERE - Animali;it;a067;https://www.corriere.it/dynamic-feed/rss/section/Animali.xml
+CORRIERE - Cultura;it;a017;https://www.corriere.it/dynamic-feed/rss/section/Cultura-Opinioni.xml
+CORRIERE - Economia;it;a019;https://www.corriere.it/dynamic-feed/rss/section/Economia.xml
+CORRIERE - Scienza;it;a051;https://www.corriere.it/dynamic-feed/rss/section/Scienze.xml
+Crunchyroll;en;a074;https://cr-news-api-service.prd.crunchyrollsvc.com/v1/en-US/rss
+Focus.it - Ambiente;it;a067;https://www.focus.it/rss/ambiente.rss
+Focus.it - Comportamento;it;a013;https://www.focus.it/rss/comportamento.rss
+Focus.it - Cultura;it;a017;https://www.focus.it/rss/cultura.rss
+Focus.it - Scienza;it;a051;https://www.focus.it/rss/scienza.rss
+Focus.it - Tecnologia;it;a059;https://www.focus.it/rss/tecnologia.rss
+Geopop - Biologia;it;a009;https://www.geopop.it/scienze/biologia/feed/
+HDblog.it;it;a059;http://hdblog.it/feed/
+NASA;en;a056;https://www.nasa.gov/feeds/iotd-feed/
+Nintendo;en;a043;https://www.nintendolife.com/feeds/news
+Steam;en;a064;https://store.steampowered.com/feeds/news.xml
+Tgcom24 - Animali;it;a002;http://www.tgcom24.mediaset.it/rss/animali.xml
+Tgcom24 - Cronaca;it;a015;http://www.tgcom24.mediaset.it/rss/cronaca.xml
+Tgcom24 - Cultura;it;a017;http://www.tgcom24.mediaset.it/rss/cultura.xml
+Tgcom24 - Donne;it;a062;http://www.tgcom24.mediaset.it/rss/donne.xml
+Tgcom24 - Economia;it;a019;http://www.tgcom24.mediaset.it/rss/economia.xml
+Tgcom24 - Green;it;a018;http://www.tgcom24.mediaset.it/rss/green.xml
+Tgcom24 - Magazine;it;a062;http://www.tgcom24.mediaset.it/rss/magazine.xml
+Tgcom24 - Mondo;it;a038;http://www.tgcom24.mediaset.it/rss/mondo.xml
+Tgcom24 - Motori;it;a039;http://www.tgcom24.mediaset.it/rss/motori.xml
+Tgcom24 - People;it;a068;http://www.tgcom24.mediaset.it/rss/people.xml
+Tgcom24 - Politica;it;a048;http://www.tgcom24.mediaset.it/rss/politica.xml
+Tgcom24 - Salute;it;a034;http://www.tgcom24.mediaset.it/rss/salute.xml
+Tgcom24 - Skuola;it;a069;http://www.tgcom24.mediaset.it/rss/skuola.xml
+Tgcom24 - Spettacolo;it;a071;http://www.tgcom24.mediaset.it/rss/spettacolo.xml
+Tgcom24 - Sport;it;a057;http://www.tgcom24.mediaset.it/rss/sport.xml
+Tgcom24 - Televisione;it;a072;http://www.tgcom24.mediaset.it/rss/televisione.xml
+Tgcom24 - Tgtech;it;a059;http://www.tgcom24.mediaset.it/rss/tgtech.xml
+Tgcom24 - Viaggi;it;a063;http://www.tgcom24.mediaset.it/rss/viaggi.xml

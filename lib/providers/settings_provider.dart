@@ -39,12 +39,20 @@ class SettingsProvider with ChangeNotifier {
   static const String _keyLang = 'default_lang';
   static const String _keyFeedGroups = 'feed_groups';
   static const String _keyCustomCategories = 'custom_categories';
+  static const String _keyDefaultHome = 'default_home_group_id';
+  static const String _keyImageHeight = 'home_image_height';
   
   String _defaultLanguage = 'it';
+  String? _defaultHomeGroupId;
+  String _imageHeight = 'small'; // 'none', 'small', 'medium', 'full'
+  bool _isLoaded = false;
   List<FeedGroup> _feedGroups = [];
   Map<String, String> _customCategories = {};
 
   String get defaultLanguage => _defaultLanguage;
+  String? get defaultHomeGroupId => _defaultHomeGroupId;
+  String get imageHeight => _imageHeight;
+  bool get isLoaded => _isLoaded;
   List<FeedGroup> get feedGroups => _feedGroups;
   Map<String, String> get customCategories => _customCategories;
 
@@ -79,6 +87,8 @@ class SettingsProvider with ChangeNotifier {
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     _defaultLanguage = prefs.getString(_keyLang) ?? 'it';
+    _defaultHomeGroupId = prefs.getString(_keyDefaultHome);
+    _imageHeight = prefs.getString(_keyImageHeight) ?? 'small';
     
     // Load custom categories
     final customCatsString = prefs.getString(_keyCustomCategories);
@@ -103,6 +113,27 @@ class SettingsProvider with ChangeNotifier {
     } else {
       _initializeDefaultGroups();
     }
+    
+    // Sanitize groupings: remove invalid categories
+    final validCategoryIds = {
+      ...CategoryConstants.categories.keys,
+      ..._customCategories.keys,
+    };
+    
+    bool sanitizationOccurred = false;
+    for (var group in _feedGroups) {
+      final initialCount = group.categories.length;
+      group.categories = group.categories.where((catId) => validCategoryIds.contains(catId)).toList();
+      if (group.categories.length != initialCount) {
+        sanitizationOccurred = true;
+      }
+    }
+    
+    if (sanitizationOccurred) {
+      await _saveGroups();
+    }
+
+    _isLoaded = true;
     notifyListeners();
   }
 
@@ -123,6 +154,24 @@ class SettingsProvider with ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyLang, langCode);
     _defaultLanguage = langCode;
+    notifyListeners();
+  }
+
+  Future<void> setDefaultHomeGroupId(String? groupId) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (groupId == null) {
+      await prefs.remove(_keyDefaultHome);
+    } else {
+      await prefs.setString(_keyDefaultHome, groupId);
+    }
+    _defaultHomeGroupId = groupId;
+    notifyListeners();
+  }
+
+  Future<void> setImageHeight(String height) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyImageHeight, height);
+    _imageHeight = height;
     notifyListeners();
   }
 
