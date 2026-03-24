@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:http/http.dart' as http;
 import '../providers/settings_provider.dart';
 import '../providers/feed_provider.dart';
 import '../widgets/group_editor_dialog.dart';
@@ -456,6 +457,45 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Future<void> _exportFeeds(BuildContext context, FeedProvider provider) async {
+      // Show dialog to ask what to export
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.grey[900],
+          title: const Text('Esporta'),
+          content: const Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Cosa vuoi esportare?'),
+              SizedBox(height: 8),
+              Text('• Solo fonti feed: file CSV con URL delle fonti', style: TextStyle(fontSize: 11, color: Colors.grey)),
+              Text('• Tutto: file JSON completo con fonti, impostazioni, categorie e raggruppamenti', style: TextStyle(fontSize: 11, color: Colors.grey)),
+              SizedBox(height: 16),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await _exportFeedsOnly(context, provider);
+              },
+              child: const Text('Solo fonti feed'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await _exportEverything(context, provider);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
+              child: const Text('Tutto'),
+            ),
+          ],
+        ),
+      );
+  }
+
+  Future<void> _exportFeedsOnly(BuildContext context, FeedProvider provider) async {
       final csv = provider.generateCsv();
       if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
         String? outputFile = await FilePicker.platform.saveFile(
@@ -477,19 +517,206 @@ class SettingsScreen extends StatelessWidget {
       }
   }
 
+  Future<void> _exportEverything(BuildContext context, FeedProvider provider) async {
+      final settings = Provider.of<SettingsProvider>(context, listen: false);
+      final json = provider.generateFullExport(settings);
+      
+      if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+        String? outputFile = await FilePicker.platform.saveFile(
+          dialogTitle: 'Salva backup come...',
+          fileName: 'backup_feederss.json',
+          type: FileType.custom,
+          allowedExtensions: ['json'],
+        );
+        if (outputFile != null) {
+          final file = File(outputFile);
+          await file.writeAsString(json);
+          if (context.mounted) _showSnack(context, 'Backup completo salvato!');
+        }
+      } else {
+        final tempDir = await getTemporaryDirectory();
+        final file = File('${tempDir.path}/backup_feederss.json');
+        await file.writeAsString(json);
+        await Share.shareXFiles([XFile(file.path)], text: 'Backup completo FeedRSS');
+      }
+  }
+
   Future<void> _importFeeds(BuildContext context, FeedProvider provider) async {
+      // Show dialog to ask import source
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.grey[900],
+          title: const Text('Importa'),
+          content: const Text('Come vuoi importare i dati?'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _importFromFile(context, provider);
+              },
+              child: const Text('Da file'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _importFromUrl(context, provider);
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
+              child: const Text('Da URL'),
+            ),
+          ],
+        ),
+      );
+  }
+
+  Future<void> _importFromFile(BuildContext context, FeedProvider provider) async {
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['csv'],
+        allowedExtensions: ['csv', 'json'],
       );
       if (result != null) {
         final file = File(result.files.single.path!);
         final content = await file.readAsString();
         if (context.mounted) {
-           // We can reuse the conflict dialog logic or just import for now
-           await provider.importCsv(content, replaceDuplicates: false);
-           _showSnack(context, 'Importazione completata.');
+           await _processImportContent(context, provider, content);
         }
+      }
+  }
+
+  Future<void> _importFromUrl(BuildContext context, FeedProvider provider) async {
+      final controller = TextEditingController();
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.grey[900],
+          title: const Text('Importa da URL'),
+          content: TextField(
+            controller: controller,
+            style: const TextStyle(color: Colors.white),
+            decoration: const InputDecoration(
+              hintText: 'https://example.com/backup.json',
+              hintStyle: TextStyle(color: Colors.grey),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Annulla'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final url = controller.text.trim();
+                if (url.isNotEmpty) {
+                  Navigator.pop(ctx);
+                  await _downloadAndImport(context, provider, url);
+                }
+              },
+              child: const Text('Scarica'),
+            ),
+          ],
+        ),
+      );
+  }
+
+  Future<void> _downloadAndImport(BuildContext context, FeedProvider provider, String url) async {
+      try {
+        final response = await http.get(Uri.parse(url));
+        if (response.statusCode == 200) {
+          if (context.mounted) {
+            await _processImportContent(context, provider, response.body);
+          }
+        } else {
+          if (context.mounted) {
+            _showSnack(context, 'Errore: ${response.statusCode}');
+          }
+        }
+      } catch (e) {
+        if (context.mounted) {
+          _showSnack(context, 'Errore di download: $e');
+        }
+      }
+  }
+
+  Future<void> _processImportContent(BuildContext context, FeedProvider provider, String content) async {
+      // Detect format: JSON or CSV
+      if (content.trim().startsWith('{')) {
+        // It's JSON - full backup, show warning first
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: Colors.grey[900],
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber, color: Colors.orange),
+                SizedBox(width: 8),
+                Text('Attenzione'),
+              ],
+            ),
+            content: const Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Stai per importare un backup completo.'),
+                SizedBox(height: 8),
+                Text('⚠️ I settaggi verranno SOSTITUITI', style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
+                SizedBox(height: 4),
+                Text('✓ Le fonti feed verranno AGGIUNTE', style: TextStyle(color: Colors.green)),
+                SizedBox(height: 8),
+                Text('Vuoi continuare?', style: TextStyle(color: Colors.grey)),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Annulla'),
+              ),
+              ElevatedButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  final settings = Provider.of<SettingsProvider>(context, listen: false);
+                  final result = await provider.importFullExport(content, settings);
+                  if (context.mounted) {
+                    if (result.success) {
+                      _showSnack(context, 'Backup importato con successo!');
+                    } else {
+                      _showSnack(context, 'Errore: ${result.message}');
+                    }
+                  }
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
+                child: const Text('Continua'),
+              ),
+            ],
+          ),
+        );
+      } else {
+        // It's CSV - feeds only, show confirmation
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: Colors.grey[900],
+            title: const Text('Importa fonti'),
+            content: const Text('Le fonti feed verranno AGGIUNTE a quelle esistenti. Vuoi continuare?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Annulla'),
+              ),
+              ElevatedButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  final result = await provider.importCsv(content, replaceDuplicates: false);
+                  if (context.mounted) {
+                    _showSnack(context, 'Importate ${result.success} fonti. ${result.failed} errori.');
+                  }
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
+                child: const Text('Continua'),
+              ),
+            ],
+          ),
+        );
       }
   }
 

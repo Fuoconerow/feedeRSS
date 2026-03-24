@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:dart_rss/dart_rss.dart';
 import 'package:collection/collection.dart';
@@ -8,9 +7,9 @@ import 'package:xml/xml.dart';
 import '../models/feed_source.dart';
 import '../models/feed_item.dart';
 import '../helpers/database_helper.dart';
-import '../helpers/category_constants.dart';
 import 'package:csv/csv.dart';
 import '../models/feed_search_result.dart';
+import 'settings_provider.dart';
 
 class ImportResult {
   final int success;
@@ -40,6 +39,9 @@ class FeedProvider with ChangeNotifier {
   List<FeedSource> _sources = [];
   List<FeedItem> _items = [];
   List<FeedItem> _filteredItems = [];
+  
+  // Cache for filtered items by page index
+  final Map<int, List<FeedItem>> _pageCache = {};
   bool _isLoading = false;
 
   // Filter criteria
@@ -211,6 +213,10 @@ class FeedProvider with ChangeNotifier {
   }
 
   void _applyFilters() {
+    _applyFiltersAndCache(-1); // No cache key for current filters
+  }
+  
+  void _applyFiltersAndCache(int cacheKey) {
     final uniqueItems = <String, FeedItem>{};
 
     for (var item in _items) {
@@ -278,8 +284,71 @@ class FeedProvider with ChangeNotifier {
       uniqueItems[key] = item;
     }
     
-    _filteredItems = uniqueItems.values.toList();
-    _filteredItems.sort((a, b) => b.pubDate.compareTo(a.pubDate));
+    final filtered = uniqueItems.values.toList();
+    filtered.sort((a, b) => b.pubDate.compareTo(a.pubDate));
+    
+    if (cacheKey >= 0) {
+      // Cache for specific page
+      _pageCache[cacheKey] = filtered;
+    } else {
+      // Current filter (not cached)
+      _filteredItems = filtered;
+    }
+  }
+  
+  // Get cached items for a specific page
+  List<FeedItem>? getCachedItems(int page) {
+    return _pageCache[page];
+  }
+  
+  // Check if page is cached
+  bool isPageCached(int page) {
+    return _pageCache.containsKey(page);
+  }
+  
+  // Cache filtered items for a specific page with given categories
+  void cachePage(int page, List<String>? categories, bool onlyFavorites) {
+    // Save current filter state
+    final savedCategories = _filterCategories;
+    final savedOnlyFavorites = _filterOnlyFavorites;
+    
+    // Apply new filter and cache
+    _filterCategories = categories;
+    _filterOnlyFavorites = onlyFavorites;
+    _applyFiltersAndCache(page);
+    
+    // Restore filter state
+    _filterCategories = savedCategories;
+    _filterOnlyFavorites = savedOnlyFavorites;
+  }
+  
+  // Clear cache (called when feeds are refreshed)
+  void clearPageCache() {
+    _pageCache.clear();
+  }
+  
+  // Pre-load adjacent pages
+  void preloadAdjacentPages(int currentPage, List<List<String>>? allCategories, bool hasFavorites) {
+    if (_isLoading || _items.isEmpty) return;
+    
+    // Pre-load left page (if exists)
+    if (currentPage > 0 && allCategories != null && currentPage <= allCategories.length) {
+      if (!isPageCached(currentPage - 1)) {
+        cachePage(currentPage - 1, allCategories[currentPage - 1], false);
+      }
+    }
+    
+    // Pre-load right page (if exists)
+    if (allCategories != null && currentPage + 1 < allCategories.length) {
+      if (!isPageCached(currentPage + 1)) {
+        cachePage(currentPage + 1, allCategories[currentPage + 1], false);
+      }
+    }
+    
+    // Pre-load favorites page (if not cached)
+    if (hasFavorites && !isPageCached(7)) {
+      cachePage(7, null, true);
+    }
   }
 
   Future<AddSourceResult> addSource(String name, String url, {List<String>? categories}) async {
@@ -495,6 +564,7 @@ class FeedProvider with ChangeNotifier {
     _isLoading = true;
     _items = []; // Clear current items to show progression
     _filteredItems = [];
+    clearPageCache(); // Clear cache when feeds are refreshed
     notifyListeners();
 
     final activeSources = _sources.where((s) => s.isEnabled).toList();
@@ -533,6 +603,36 @@ class FeedProvider with ChangeNotifier {
         }
       }
     }));
+  }
+  
+  // Get items for a specific page (from cache or apply filters)
+  List<FeedItem> getItemsForPage(int page, List<List<String>>? allCategories, bool hasFavorites) {
+    // Check cache first
+    final cached = getCachedItems(page);
+    if (cached != null) {
+      return cached;
+    }
+    
+    // If not cached, apply filters based on page
+    if (page == 7) {
+      // Favorites
+      _filterOnlyFavorites = true;
+      _filterCategories = null;
+      _applyFilters();
+      return _filteredItems;
+    } else if (page >= 0 && allCategories != null && page < allCategories.length) {
+      // Groups
+      _filterCategories = allCategories[page];
+      _filterOnlyFavorites = false;
+      _applyFilters();
+      return _filteredItems;
+    } else {
+      // No filter
+      _filterCategories = null;
+      _filterOnlyFavorites = false;
+      _applyFilters();
+      return _filteredItems;
+    }
   }
 
   Future<List<FeedItem>> _fetchItemsForSource(FeedSource source) async {
@@ -972,4 +1072,146 @@ class FeedProvider with ChangeNotifier {
       return latin1.decode(response.bodyBytes);
     }
   }
+
+  // Full export/import functionality
+  String generateFullExport(SettingsProvider settings) {
+    final exportData = {
+      'version': '1.0',
+      'exportDate': DateTime.now().toIso8601String(),
+      'settings': {
+        'defaultLanguage': settings.defaultLanguage,
+        'imageHeight': settings.imageHeight,
+        'defaultHomeGroupId': settings.defaultHomeGroupId,
+        'customCategories': settings.customCategories,
+        'feedGroups': settings.feedGroups.map((g) => g.toJson()).toList(),
+      },
+      'sources': _sources.map((s) => {
+        'name': s.name,
+        'url': s.url,
+        'isEnabled': s.isEnabled,
+        'language': s.language,
+        'categories': s.categories,
+        'isFavorite': s.isFavorite,
+        'iconUrl': s.iconUrl,
+      }).toList(),
+    };
+    return jsonEncode(exportData);
+  }
+
+  Future<FullImportResult> importFullExport(String jsonContent, SettingsProvider settings) async {
+    try {
+      final data = jsonDecode(jsonContent);
+      
+      // Validate structure
+      if (!data.containsKey('settings') || !data.containsKey('sources')) {
+        return FullImportResult(success: false, message: 'Formato file non valido');
+      }
+
+      final settingsData = data['settings'] as Map<String, dynamic>;
+      final sourcesData = data['sources'] as List;
+      
+      // Import settings
+      if (settingsData.containsKey('defaultLanguage')) {
+        await settings.setDefaultLanguage(settingsData['defaultLanguage']);
+      }
+      if (settingsData.containsKey('imageHeight')) {
+        await settings.setImageHeight(settingsData['imageHeight']);
+      }
+      if (settingsData.containsKey('defaultHomeGroupId')) {
+        await settings.setDefaultHomeGroupId(settingsData['defaultHomeGroupId']);
+      }
+      
+      // Import custom categories
+      if (settingsData.containsKey('customCategories')) {
+        final customCats = settingsData['customCategories'] as Map<String, dynamic>;
+        for (var entry in customCats.entries) {
+          await settings.addCustomCategory(entry.value as String);
+        }
+      }
+      
+      // Import feed groups
+      if (settingsData.containsKey('feedGroups')) {
+        final groups = settingsData['feedGroups'] as List;
+        for (var groupData in groups) {
+          final group = FeedGroup.fromJson(groupData);
+          await settings.updateFeedGroup(group);
+        }
+      }
+      
+      // Import sources
+      int imported = 0;
+      int errors = 0;
+      
+      for (var sourceData in sourcesData) {
+        try {
+          final url = sourceData['url'] as String;
+          final name = sourceData['name'] as String;
+          final isEnabled = sourceData['isEnabled'] as bool? ?? true;
+          final language = sourceData['language'] as String?;
+          final categories = (sourceData['categories'] as List<dynamic>?)?.cast<String>() ?? ['a062'];
+          final isFavorite = sourceData['isFavorite'] as bool? ?? false;
+          final iconUrl = sourceData['iconUrl'] as String?;
+          
+          final cleanUrl = url.toLowerCase();
+          final existing = _sources.firstWhereOrNull((s) => s.url.toLowerCase() == cleanUrl);
+          
+          if (existing != null) {
+            // Update existing
+            final updated = existing.copyWith(
+              name: name.isEmpty ? existing.name : name,
+              isEnabled: isEnabled,
+              language: language ?? existing.language,
+              categories: categories,
+              isFavorite: isFavorite,
+              iconUrl: iconUrl ?? existing.iconUrl,
+            );
+            await _dbHelper.updateSource(updated);
+            imported++;
+          } else {
+            // Add new
+            final source = FeedSource(
+              name: name,
+              url: url,
+              isEnabled: isEnabled,
+              language: language,
+              categories: categories,
+              isFavorite: isFavorite,
+              iconUrl: iconUrl,
+            );
+            await _dbHelper.insertSource(source);
+            imported++;
+          }
+        } catch (e) {
+          errors++;
+          debugPrint('Error importing source: $e');
+        }
+      }
+      
+      await loadSources();
+      
+      return FullImportResult(
+        success: true,
+        message: 'Importati $imported fonti. $errors errori.',
+        sourcesImported: imported,
+        sourcesErrors: errors,
+      );
+    } catch (e) {
+      debugPrint('Error importing full backup: $e');
+      return FullImportResult(success: false, message: 'Errore durante l\'importazione: $e');
+    }
+  }
+}
+
+class FullImportResult {
+  final bool success;
+  final String message;
+  final int sourcesImported;
+  final int sourcesErrors;
+  
+  FullImportResult({
+    required this.success,
+    required this.message,
+    this.sourcesImported = 0,
+    this.sourcesErrors = 0,
+  });
 }

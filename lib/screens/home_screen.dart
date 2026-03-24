@@ -3,10 +3,8 @@ import 'package:provider/provider.dart';
 import 'package:collection/collection.dart';
 import '../providers/feed_provider.dart';
 import '../providers/settings_provider.dart';
-import '../helpers/category_constants.dart';
 import '../widgets/source_drawer.dart';
 import '../widgets/news_card.dart';
-import '../widgets/add_source_dialog.dart';
 import '../widgets/filter_dialog.dart';
 import 'settings_screen.dart';
 
@@ -73,27 +71,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Determine current page based on filter state
-  int _getCurrentPageFromFilters(FeedProvider provider) {
-    if (provider.filterOnlyFavorites) {
-      return provider.soloSourceId == null ? 7 : -2; // 7 = favorites page
-    }
-    
-    if (provider.filterCategories != null && provider.filterCategories!.isNotEmpty) {
-      // Find which group matches current categories
-      final settings = context.read<SettingsProvider>();
-      for (int i = 0; i < settings.feedGroups.length; i++) {
-        if (const IterableEquality().equals(provider.filterCategories, settings.feedGroups[i].categories)) {
-          return i; // 0-6 for groups
-        }
-      }
-    }
-    
-    // No filters applied
-    return provider.soloSourceId == null ? -1 : -2;
-  }
-
-  // Apply filter for specific page
+  // Apply filter for specific page with caching
   void _applyFilterForPage(int page, FeedProvider provider) {
     if (page == -1) {
       // No filter (deselected state)
@@ -102,21 +80,37 @@ class _HomeScreenState extends State<HomeScreen> {
         provider.toggleOnlyFavorites();
       }
     } else if (page == 7) {
-      // Favorites
-      if (!provider.filterOnlyFavorites) {
-        provider.toggleOnlyFavorites();
+      // Favorites - use cache if available
+      if (!provider.isPageCached(7)) {
+        provider.cachePage(7, null, true);
       }
+      provider.toggleOnlyFavorites();
     } else {
       // Groups (0-6)
       final settings = context.read<SettingsProvider>();
       if (page >= 0 && page < settings.feedGroups.length) {
+        // Use cache if available
+        if (!provider.isPageCached(page)) {
+          provider.cachePage(page, settings.feedGroups[page].categories, false);
+        }
         provider.setFilters(categories: settings.feedGroups[page].categories);
       }
     }
+    
+    // Pre-load adjacent pages
+    final settings = context.read<SettingsProvider>();
+    final allCategories = settings.feedGroups.map((g) => g.categories).toList();
+    provider.preloadAdjacentPages(page, allCategories, settings.feedGroups.isNotEmpty);
   }
 
   // Navigate to specific page from filter icon tap (instant jump)
   void _navigateToPage(int page, FeedProvider provider) {
+    // If clicking the same page, deselect (go to no-filter page)
+    if (page == _currentPage) {
+      _navigateToPage(-1, provider);
+      return;
+    }
+    
     setState(() {
       _currentPage = page;
     });
@@ -377,6 +371,8 @@ class _HomeScreenState extends State<HomeScreen> {
             key: ValueKey(_pageViewId),
             controller: _pageController,
             itemCount: totalPages,
+            scrollDirection: Axis.horizontal,
+            physics: const AlwaysScrollableScrollPhysics(),
             onPageChanged: (controllerPage) {
               // Only update current page if not navigating programmatically
               if (!_isNavigating) {
@@ -384,16 +380,63 @@ class _HomeScreenState extends State<HomeScreen> {
                 setState(() {
                   _currentPage = actualPage;
                 });
+                // Pre-load adjacent pages when page changes
+                final allCategories = settings.feedGroups.map((g) => g.categories).toList();
+                provider.preloadAdjacentPages(actualPage, allCategories, settings.feedGroups.isNotEmpty);
               }
             },
             itemBuilder: (context, page) {
+              final actualPage = page - 1; // Adjust for no-filter page
+              
               if (provider.isLoading && provider.items.isEmpty) {
                 return const Center(child: CircularProgressIndicator());
               }
 
               if (provider.items.isEmpty) {
-                return const Center(
-                  child: Text('Nessun feed. Aggiungi una fonte!', style: TextStyle(color: Colors.white)),
+                // Still show refresh indicator to allow swipe
+                return SizedBox(
+                  height: MediaQuery.of(context).size.height,
+                  child: RefreshIndicator(
+                    onRefresh: provider.fetchFeeds,
+                    child: ListView(
+                      controller: _scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [
+                        Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(50.0),
+                            child: Text('Nessun feed. Aggiungi una fonte!', style: TextStyle(color: Colors.white)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              // Get items for this specific page (from cache or apply filters)
+              final allCategories = settings.feedGroups.map((g) => g.categories).toList();
+              final pageItems = provider.getItemsForPage(actualPage, allCategories, settings.feedGroups.isNotEmpty);
+
+              // If page has no items, still show scrollable area to allow swipe
+              if (pageItems.isEmpty) {
+                return SizedBox(
+                  height: MediaQuery.of(context).size.height,
+                  child: RefreshIndicator(
+                    onRefresh: provider.fetchFeeds,
+                    child: ListView(
+                      controller: _scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [
+                        Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(50.0),
+                            child: Text('Nessuna notizia in questa sezione', style: TextStyle(color: Colors.grey)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 );
               }
 
@@ -401,9 +444,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 onRefresh: provider.fetchFeeds,
                 child: ListView.builder(
                   controller: _scrollController,
-                  itemCount: provider.items.length,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  itemCount: pageItems.length,
                   itemBuilder: (context, index) {
-                    return NewsCard(item: provider.items[index]);
+                    return NewsCard(item: pageItems[index]);
                   },
                 ),
               );
