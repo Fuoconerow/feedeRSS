@@ -19,6 +19,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final ScrollController _scrollController = ScrollController();
+  PageController? _pageController;
+  int _pageViewId = 0; // Used to force PageView rebuild
   
   // Track previous filter states to detect changes
   List<String>? _lastCategories;
@@ -27,10 +29,36 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isInitialized = false;
   bool _isSearching = false;
   final TextEditingController _searchController = TextEditingController();
+  int _currentPage = 0; // -1 = no filter (no icon), 0-6 = groups, 7 = favorites
+  bool _isInitializing = false; // Flag to prevent listener from firing during initialization
+  bool _isNavigating = false; // Flag to prevent listener from firing during programmatic navigation
+
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController();
+    
+    // Listen to page changes from swipes ONLY
+    _pageController!.addListener(() {
+      if (_pageController!.hasClients && !_isInitializing && !_isNavigating) {
+        final controllerPage = _pageController!.page?.round() ?? 1;
+        final actualPage = controllerPage - 1; // Adjust for no-filter page
+        if (actualPage != _currentPage && actualPage >= -1 && actualPage <= 7) {
+          setState(() {
+            _currentPage = actualPage;
+          });
+          // Apply filter only on swipe (not on programmatic navigation)
+          final provider = context.read<FeedProvider>();
+          _applyFilterForPage(actualPage, provider);
+        }
+      }
+    });
+  }
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _pageController?.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -43,6 +71,67 @@ class _HomeScreenState extends State<HomeScreen> {
         curve: Curves.easeOut,
       );
     }
+  }
+
+  // Determine current page based on filter state
+  int _getCurrentPageFromFilters(FeedProvider provider) {
+    if (provider.filterOnlyFavorites) {
+      return provider.soloSourceId == null ? 7 : -2; // 7 = favorites page
+    }
+    
+    if (provider.filterCategories != null && provider.filterCategories!.isNotEmpty) {
+      // Find which group matches current categories
+      final settings = context.read<SettingsProvider>();
+      for (int i = 0; i < settings.feedGroups.length; i++) {
+        if (const IterableEquality().equals(provider.filterCategories, settings.feedGroups[i].categories)) {
+          return i; // 0-6 for groups
+        }
+      }
+    }
+    
+    // No filters applied
+    return provider.soloSourceId == null ? -1 : -2;
+  }
+
+  // Apply filter for specific page
+  void _applyFilterForPage(int page, FeedProvider provider) {
+    if (page == -1) {
+      // No filter (deselected state)
+      provider.clearCategoryFilter();
+      if (provider.filterOnlyFavorites) {
+        provider.toggleOnlyFavorites();
+      }
+    } else if (page == 7) {
+      // Favorites
+      if (!provider.filterOnlyFavorites) {
+        provider.toggleOnlyFavorites();
+      }
+    } else {
+      // Groups (0-6)
+      final settings = context.read<SettingsProvider>();
+      if (page >= 0 && page < settings.feedGroups.length) {
+        provider.setFilters(categories: settings.feedGroups[page].categories);
+      }
+    }
+  }
+
+  // Navigate to specific page from filter icon tap (instant jump)
+  void _navigateToPage(int page, FeedProvider provider) {
+    setState(() {
+      _currentPage = page;
+    });
+    _isNavigating = true;
+    
+    // Apply filter IMMEDIATELY for instant transition
+    _applyFilterForPage(page, provider);
+    
+    // Use jumpToPage for instant navigation (no animation)
+    _pageController!.jumpToPage(page + 1);
+    
+    // Reset flag after a brief delay
+    Future.delayed(const Duration(milliseconds: 100), () {
+      _isNavigating = false;
+    });
   }
 
   @override
@@ -79,14 +168,56 @@ class _HomeScreenState extends State<HomeScreen> {
     // Apply default home on first load
     if (!_isInitialized && settings.isLoaded) {
       _isInitialized = true;
+      
+      // Determine initial page
+      int initialPage = 0;
       if (settings.defaultHomeGroupId != null) {
         final defaultGroup = settings.feedGroups.firstWhereOrNull((g) => g.id == settings.defaultHomeGroupId);
         if (defaultGroup != null && defaultGroup.categories.isNotEmpty) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-             feedProvider.setFilters(categories: defaultGroup.categories);
-          });
+          initialPage = settings.feedGroups.indexOf(defaultGroup);
         }
       }
+      
+      _currentPage = initialPage;
+      
+      // Apply filter and jump (not animate) to initial page immediately
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _isInitializing = true;
+        _applyFilterForPage(initialPage, feedProvider);
+        
+        // Fetch feeds if not already loaded
+        if (feedProvider.items.isEmpty) {
+          feedProvider.fetchFeeds();
+        }
+        
+        // Dispose old controller and create new one with correct initial page
+        _pageController?.removeListener(() {}); // Remove old listener
+        _pageController?.dispose();
+        _pageController = PageController(initialPage: initialPage + 1);
+        
+        // Add listener to new controller
+        _pageController!.addListener(() {
+          if (_pageController!.hasClients && !_isInitializing && !_isNavigating) {
+            final controllerPage = _pageController!.page?.round() ?? 1;
+            final actualPage = controllerPage - 1; // Adjust for no-filter page
+            if (actualPage != _currentPage && actualPage >= -1 && actualPage <= 7) {
+              setState(() {
+                _currentPage = actualPage;
+              });
+              // Apply filter only on swipe (not on programmatic navigation)
+              final provider = context.read<FeedProvider>();
+              _applyFilterForPage(actualPage, provider);
+            }
+          }
+        });
+        
+        // Force PageView to rebuild
+        setState(() {
+          _pageViewId++;
+        });
+        
+        _isInitializing = false;
+      });
     }
 
     return Scaffold(
@@ -188,46 +319,43 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
-                ...settings.feedGroups.map((group) {
-                  final isSelected = const IterableEquality().equals(feedProvider.filterCategories, group.categories);
-                  return Expanded(
-                    child: _buildFilterIcon(
-                      context,
-                      group.id,
-                      group.icon,
-                      group.name,
-                      isSelected,
-                      () {
-                         if (isSelected) {
-                           feedProvider.clearCategoryFilter();
-                         } else {
-                           feedProvider.setFilters(categories: group.categories);
-                         }
-                      },
+                    // 7 Filter Groups (0-6)
+                    ...settings.feedGroups.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final group = entry.value;
+                      final isSelected = _currentPage == index;
+                      return Expanded(
+                        child: _buildFilterIcon(
+                          context,
+                          group.id,
+                          group.icon,
+                          group.name,
+                          isSelected,
+                          () => _navigateToPage(index, feedProvider),
+                        ),
+                      );
+                    }),
+                    // Favorite Star (8th element - page 7)
+                    Expanded(
+                      child: _buildFilterIcon(
+                        context,
+                        'fav',
+                        Icons.star,
+                        'Preferiti',
+                        _currentPage == 7,
+                        () => _navigateToPage(7, feedProvider),
+                        color: Colors.yellow,
+                      ),
                     ),
-                  );
-                }),
-                // Favorite Star (Fixed as 8th element)
-                Expanded(
-                  child: _buildFilterIcon(
-                    context,
-                    'fav',
-                    Icons.star,
-                    'Preferiti',
-                    feedProvider.filterOnlyFavorites,
-                    () => feedProvider.toggleOnlyFavorites(),
-                    color: Colors.yellow,
-                  ),
+                  ],
                 ),
-                ],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
-    drawer: const SourceDrawer(),
-    body: Consumer<FeedProvider>(
+      drawer: const SourceDrawer(),
+      body: Consumer<FeedProvider>(
         builder: (context, provider, child) {
           if (provider.sources.isEmpty) {
             return const Center(
@@ -242,32 +370,49 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           }
 
-          if (provider.isLoading && provider.items.isEmpty) {
-            return const Center(child: CircularProgressIndicator());
-          }
+          // Build list of pages (-1=no filter, 0-6=groups, 7=favorites)
+          final totalPages = settings.feedGroups.length + 2; // +1 for no filter, +1 for favorites
+          
+          return PageView.builder(
+            key: ValueKey(_pageViewId),
+            controller: _pageController,
+            itemCount: totalPages,
+            onPageChanged: (controllerPage) {
+              // Only update current page if not navigating programmatically
+              if (!_isNavigating) {
+                final actualPage = controllerPage - 1; // Adjust for no-filter page
+                setState(() {
+                  _currentPage = actualPage;
+                });
+              }
+            },
+            itemBuilder: (context, page) {
+              if (provider.isLoading && provider.items.isEmpty) {
+                return const Center(child: CircularProgressIndicator());
+              }
 
-          if (provider.items.isEmpty) {
-            return const Center(
-              child: Text('Nessun feed. Aggiungi una fonte!', style: TextStyle(color: Colors.white)),
-            );
-          }
-// ...
+              if (provider.items.isEmpty) {
+                return const Center(
+                  child: Text('Nessun feed. Aggiungi una fonte!', style: TextStyle(color: Colors.white)),
+                );
+              }
 
-          return RefreshIndicator(
-            onRefresh: provider.fetchFeeds,
-            child: ListView.builder(
-              controller: _scrollController,
-              itemCount: provider.items.length,
-              itemBuilder: (context, index) {
-                return NewsCard(item: provider.items[index]);
-              },
-            ),
+              return RefreshIndicator(
+                onRefresh: provider.fetchFeeds,
+                child: ListView.builder(
+                  controller: _scrollController,
+                  itemCount: provider.items.length,
+                  itemBuilder: (context, index) {
+                    return NewsCard(item: provider.items[index]);
+                  },
+                ),
+              );
+            },
           );
         },
       ),
     );
   }
-
 
   Widget _buildSearchOption(FeedProvider provider, String field, String label) {
     final isSelected = provider.searchFields.contains(field);
@@ -316,7 +461,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Icon(
               icon,
               color: isSelected ? (color ?? Colors.blue) : Colors.grey[600],
-              size: 24, // Slightly reduced size to fit better if needed
+              size: 24,
             ),
             const SizedBox(height: 2),
             Container(
