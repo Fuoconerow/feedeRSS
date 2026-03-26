@@ -584,19 +584,30 @@ class FeedProvider with ChangeNotifier {
 
     int completed = 0;
     final total = activeSources.length;
+    final updateInterval = 3; // Update UI every 3 sources for better performance
 
-    // Parallel fetch with incremental updates
+    // Collect all items first, then filter once at the end
+    final List<FeedItem> allFetchedItems = [];
+    
+    // Parallel fetch with batched UI updates for better performance
     await Future.wait(activeSources.map((source) async {
       try {
         final fetchedItems = await _fetchItemsForSource(source);
-        _items.addAll(fetchedItems);
-        _items.sort((a, b) => b.pubDate.compareTo(a.pubDate));
-        _applyFilters();
-        notifyListeners();
+        allFetchedItems.addAll(fetchedItems);
+        
+        completed++;
+        
+        // Update UI periodically to show progress but less frequently
+        if (completed % updateInterval == 0 || completed == total) {
+          _items.addAll(allFetchedItems);
+          allFetchedItems.clear();
+          _items.sort((a, b) => b.pubDate.compareTo(a.pubDate));
+          _applyFilters();
+          notifyListeners();
+        }
       } catch (e) {
         debugPrint('Error fetching ${source.url}: $e');
       } finally {
-        completed++;
         if (completed == total) {
           _isLoading = false;
           notifyListeners();
