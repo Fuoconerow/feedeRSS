@@ -114,7 +114,7 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: TextField(
                       controller: _searchController,
-                      autofocus: false,
+                      autofocus: true,
                       style: const TextStyle(color: Colors.white, fontSize: 14),
                       decoration: InputDecoration(
                         hintText: 'Cerca categoria (es. calcio)...',
@@ -146,10 +146,14 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                                 title: Text(item.value, style: const TextStyle(color: Colors.white)),
                                 trailing: isSel ? const Icon(Icons.check_circle, color: Colors.blue) : null,
                                 onTap: () {
-                                  if (isSel) _removeCategory(item.key);
-                                  else _addCategory(item.key);
+                                  if (isSel) {
+                                    _removeCategory(item.key);
+                                  } else {
+                                    _addCategory(item.key);
+                                  }
                                   setModalState(() {});
                                   setState(() {});
+                                  Navigator.pop(context); // Close dialog after selection
                                 },
                               );
                             },
@@ -346,8 +350,8 @@ class _AddSourceDialogState extends State<AddSourceDialog> {
                             );
                             await provider.updateSource(updatedSource);
                             
-                            // Try to repair language if missing
-                            if (updatedSource.language == null || updatedSource.language!.isEmpty) {
+                            // Only repair language if URL changed
+                            if (url != widget.source!.url && (updatedSource.language == null || updatedSource.language!.isEmpty)) {
                               provider.tryRepairLanguage(updatedSource);
                             }
                           }

@@ -78,6 +78,7 @@ class CategoryConstants {
     'a072': {'name': 'Televisione', 'icon': Icons.tv},
     'a073': {'name': 'Salute', 'icon': Icons.health_and_safety},
     'a074': {'name': 'Anime', 'icon': Icons.smart_display},
+    'a075': {'name': 'Astrologia', 'icon': Icons.star},
     
     // Default Groups Initial Setup (7 Groups)
     'g1': {'name': 'Raggruppamento 1', 'icon': Icons.filter_1},
